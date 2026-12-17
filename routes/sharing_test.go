@@ -1,4 +1,4 @@
-package main
+package routes
 
 import (
 	"bytes"
@@ -7,26 +7,30 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Pepijn98/kyra/database"
+	"github.com/Pepijn98/kyra/middleware"
+	"github.com/Pepijn98/kyra/models"
+	"github.com/Pepijn98/kyra/utils"
 )
 
 // Simulate the subset of ShareX's custom uploader format emitted by Kyra.
 func TestShareX(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "store")
-	check(t, initialize(dir, "owner@example.test", "test only password"))
+	check(t, database.Initialize(dir, "owner@example.test", "test only password"))
 	var s *server
-	var host *httptest.Server
+	var host *testHost
 	start := func() {
 		var err error
 		s, err = openServer(dir)
 		check(t, err)
-		s.sessions["owner"] = time.Now().Add(time.Hour)
-		host = httptest.NewServer(s.routes())
+		s.auth.Add("owner", models.Session{UserID: 1, Expires: time.Now().Add(time.Hour)})
+		host = serve(t, s)
 	}
 	stop := func() { host.Close(); check(t, s.db.Close()) }
 	start()
@@ -94,9 +98,9 @@ func TestShareX(t *testing.T) {
 		t.Helper()
 		return request(cfg.RequestMethod, path, auth, writer.FormDataContentType(), buf.Bytes(), status)
 	}
-	var private item
+	var private models.Image
 	check(t, json.Unmarshal(upload(images, 201), &private))
-	if string(get(api+"/shares", owner, 200)) != "{\"shares\":[]}\n" {
+	if string(bytes.TrimSpace(get(api+"/shares", owner, 200))) != "{\"shares\":[]}" {
 		t.Fatal("ordinary upload created link")
 	}
 	if !bytes.Equal(get(private.Original, owner, 200), src) {
@@ -129,7 +133,7 @@ func TestShareX(t *testing.T) {
 		t.Fatal("reused link")
 	}
 	devices := string(get(api+"/devices", owner, 200))
-	links := string(get(api+"/shares", owner, 200))
+	links := string(bytes.TrimSpace(get(api+"/shares", owner, 200)))
 	if !strings.Contains(devices, deviceID) || strings.Contains(devices, "kd_") || strings.Contains(links, "/s/") || !strings.Contains(links, a.ID) {
 		t.Fatal("unsafe or incomplete listing")
 	}
@@ -153,7 +157,7 @@ func TestShareX(t *testing.T) {
 	}
 	get(images+"/"+a.ImageID+"/original", owner, 200)
 	// Simulate revocation during processing, after the initial permission check.
-	err = s.save(item{ID: "inflight"}, map[string][]byte{"original": src}, nil, digest(strings.TrimPrefix(auth, "Bearer ")))
+	err = s.save(1, models.Image{ID: "inflight"}, map[string][]byte{"original": src}, nil, middleware.Digest(strings.TrimPrefix(auth, "Bearer ")))
 	if !errors.Is(err, errRevoked) {
 		t.Fatal("late upload committed")
 	}
@@ -169,7 +173,7 @@ func TestShareX(t *testing.T) {
 
 func TestSharedUploadRollback(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "store")
-	check(t, initialize(dir, "owner@example.test", "test only password"))
+	check(t, database.Initialize(dir, "owner@example.test", "test only password"))
 	s, err := openServer(dir)
 	check(t, err)
 	defer s.db.Close()
@@ -177,11 +181,11 @@ func TestSharedUploadRollback(t *testing.T) {
 	// Fail link creation after the files and image metadata have been written.
 	_, err = s.db.Exec("DROP TABLE shares")
 	check(t, err)
-	i, files, err := process(picture(t, 64, 64, false))
+	i, files, err := utils.Process(picture(t, 64, 64, false))
 	check(t, err)
 	i.ID = "rollback"
 	link := &share{ID: "test", ImageID: i.ID, secret: "test"}
-	if s.save(i, files, link, nil) == nil {
+	if s.save(1, i, files, link, nil) == nil {
 		t.Fatal("expected link creation to fail")
 	}
 	var count int
@@ -191,38 +195,5 @@ func TestSharedUploadRollback(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, i.ID)); !os.IsNotExist(err) {
 		t.Fatal("failed share left image files")
-	}
-}
-
-func TestUpgradeSharing(t *testing.T) {
-	dir := t.TempDir()
-	db, err := database(dir)
-	check(t, err)
-	_, err = db.Exec(schema)
-	check(t, err)
-	_, err = db.Exec("INSERT INTO owner VALUES(1,'old@example.test',x'1234'); INSERT INTO images VALUES('old','image/png',1,1,1,'digest','then'); CREATE TABLE shares(dummy TEXT)")
-	check(t, err)
-	// A failure in the second CREATE must leave v1 intact and retryable.
-	if upgradeSharing(db) == nil {
-		t.Fatal("expected conflicting table")
-	}
-	var version, count int
-	check(t, db.QueryRow("PRAGMA user_version").Scan(&version))
-	check(t, db.QueryRow("SELECT count(*) FROM sqlite_master WHERE name='devices'").Scan(&count))
-	if version != 1 || count != 0 {
-		t.Fatal("partial migration")
-	}
-	_, err = db.Exec("DROP TABLE shares")
-	check(t, err)
-	check(t, db.Close())
-	for range 2 {
-		s, err := openServer(dir)
-		check(t, err)
-		check(t, s.db.QueryRow("PRAGMA user_version").Scan(&version))
-		check(t, s.db.QueryRow("SELECT count(*) FROM images WHERE id='old' AND sha256='digest'").Scan(&count))
-		if s.email != "old@example.test" || !bytes.Equal(s.hash, []byte{0x12, 0x34}) || version != 2 || count != 1 {
-			t.Fatal("migration lost data")
-		}
-		check(t, s.db.Close())
 	}
 }

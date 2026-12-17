@@ -1,6 +1,6 @@
 # Kyra v2 roadmap
 
-Kyra is a personal file host. The main workflow is to capture a screenshot in ShareX, upload it to your own server, and paste the resulting link into Discord. Larger files are a secondary use case.
+Kyra is an invite-only file host. Members can upload through ShareX and give anyone a direct download link. Private libraries, devices and link management are scoped to each account.
 
 **Local sharing milestone tested with a simulated ShareX client.** Private storage, device uploads, direct links and independent revocation work across restart. Keep this build local. Real ShareX capture and clipboard verification remain open.
 
@@ -17,7 +17,10 @@ Kyra is a personal file host. The main workflow is to capture a screenshot in Sh
 
 - [x] Build and test the Go server independently of frontend assets, remote services, real credentials and native image libraries.
 - [x] Initialize persistent SQLite schema v1 and configurable disk storage. Reject unsupported schema versions.
-- [x] Bootstrap one owner without public registration. Test login, logout, session expiry and current user.
+- [x] Restore Fiber and the config, database, middleware, models, routes and utils packages.
+- [x] Bootstrap the owner and accept new accounts only through single-use invitations. Test login, logout, session expiry and current user.
+- [x] Upgrade existing stores to schema v3 while preserving uploads, devices and links under the original owner.
+- [x] Verify member isolation and anonymous downloads through revocable links.
 - [x] Preserve original PNG and JPEG files, compute SHA-256, generate thumbnails and previews, and bound upload size and decoded dimensions.
 - [x] Authenticate uploads, list the latest 100 images and protect originals, thumbnails and previews. Deny anonymous API and legacy static requests.
 - [x] Test malformed uploads and cleanup after a failed database insert. Verify persistence across restart and document local setup in the [README](README.md).
@@ -45,7 +48,7 @@ Kyra is a personal file host. The main workflow is to capture a screenshot in Sh
 - [ ] Build the Svelte 5 and TypeScript shell. Evaluate SvelteKit static output, Tailwind CSS, Bits UI, Lucide, pnpm and native fetch or ky.
 - [ ] Embed compiled assets in Go for production. Test deep links and API routing without requiring a Node server at runtime.
 - [ ] Keep the original Kyra logo, Ubuntu typeface, coral `#F5704B`, charcoal canvas `#101116` and dark panels `#191A21`. Adapt the desktop sidebar and three-column gallery to smaller screens.
-- [ ] **Login and Register** — restore sessions and handle logout. Keep the invitation form disabled unless invitations are explicitly supported.
+- [ ] **Login and Register** — redeem invitation codes, handle invalid or used codes, restore sessions and support logout.
 - [ ] **Images** — thumbnails, search, filters, pagination, sorting, quick copy, fullscreen previews, multi-select and bulk actions.
 - [ ] **Documents** — file type, name, size, upload date, access status, sharing and downloads.
 - [ ] **Profile** — account details, password, usage by file type and masked device tokens with creation and revocation.
@@ -77,6 +80,6 @@ Kyra is a personal file host. The main workflow is to capture a screenshot in Sh
 
 ## Later ideas and open decisions
 
-- [ ] Decide whether to support invitation-only accounts beyond the owner.
+- [ ] Add owner controls to expire and revoke unused invitations.
 - [ ] Explore custom aliases, password-protected links, Discord previews, Markdown and BBCode copying, and usage statistics.
 - [ ] Revisit alternate storage or a VPS if disk capacity, bandwidth or isolation becomes a constraint.

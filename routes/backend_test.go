@@ -1,4 +1,4 @@
-package main
+package routes
 
 import (
 	"bytes"
@@ -10,12 +10,16 @@ import (
 	"image/png"
 	"io"
 	"mime/multipart"
+	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/Pepijn98/kyra/database"
+	"github.com/Pepijn98/kyra/models"
+	"github.com/Pepijn98/kyra/utils"
 )
 
 func check(t *testing.T, err error) {
@@ -50,7 +54,7 @@ func TestProcessing(t *testing.T) {
 		{64, 64, 360, 360, 0, 0}, {2000, 1000, 360, 180, 0, 0}, {2400, 1200, 360, 180, 2000, 1000}, {1200, 2400, 180, 360, 1000, 2000},
 	} {
 		src := picture(t, c.w, c.h, c.w != 64)
-		_, files, err := process(src)
+		_, files, err := utils.Process(src)
 		check(t, err)
 		if !bytes.Equal(src, files["original"]) {
 			t.Fatal("original changed")
@@ -63,7 +67,7 @@ func TestProcessing(t *testing.T) {
 		}
 	}
 	for _, bad := range [][]byte{picture(t, 16385, 1, false), picture(t, 64, 64, false)[:40], []byte("not an image")} {
-		if _, _, err := process(bad); err == nil {
+		if _, _, err := utils.Process(bad); err == nil {
 			t.Fatal("accepted invalid image")
 		}
 	}
@@ -73,16 +77,16 @@ func TestPrivateFlow(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "store")
 	const email = "owner@example.test"
 	const password = "synthetic test password"
-	check(t, initialize(dir, email, password))
-	if initialize(dir, email, "another test password") == nil {
+	check(t, database.Initialize(dir, email, password))
+	if database.Initialize(dir, email, "another test password") == nil {
 		t.Fatal("replaced existing store")
 	}
-	var host *httptest.Server
+	var host *testHost
 	var current *server
 	start := func() func() {
 		s, err := openServer(dir)
 		check(t, err)
-		host = httptest.NewServer(s.routes())
+		host = serve(t, s)
 		current = s
 		return func() { host.Close(); check(t, s.db.Close()) }
 	}
@@ -117,14 +121,12 @@ func TestPrivateFlow(t *testing.T) {
 	}
 	login("wrong", 401)
 	token := login(password, 200)
-	current.mu.Lock()
-	current.sessions[token] = time.Now().Add(-time.Second)
-	current.mu.Unlock()
+	current.auth.Add(token, models.Session{UserID: 1, Expires: time.Now().Add(-time.Second)})
 	req("GET", "/api/v2/auth/me", token, "", nil, 401)
 	token = login(password, 200)
 	const path = "/api/v2/images"
 	me := req("GET", "/api/v2/auth/me", token, "", nil, 200)
-	if string(me) != "{\"email\":\"owner@example.test\"}\n" {
+	if string(bytes.TrimSpace(me)) != "{\"email\":\"owner@example.test\"}" {
 		t.Fatal("unexpected profile fields")
 	}
 	req("POST", path, "", "", nil, 401)
@@ -142,13 +144,13 @@ func TestPrivateFlow(t *testing.T) {
 	upload([]byte("invalid"), 415)
 	upload(make([]byte, 16<<20+1), 413)
 	src := picture(t, 64, 64, false)
-	var i item
+	var i models.Image
 	check(t, json.Unmarshal(upload(src, 201), &i))
 	if i.ID == "" || i.SHA256 != fmt.Sprintf("%x", sha256.Sum256(src)) || i.Size != len(src) || i.MIME != "image/png" || i.Preview != i.Original {
 		t.Fatal(i)
 	}
 	verify := func() {
-		var list struct{ Images []item }
+		var list struct{ Images []models.Image }
 		check(t, json.Unmarshal(req("GET", path, token, "", nil, 200), &list))
 		if len(list.Images) != 1 || list.Images[0] != i {
 			t.Fatal("metadata mismatch")
@@ -168,7 +170,7 @@ func TestPrivateFlow(t *testing.T) {
 	req("GET", i.Original, token, "", nil, 401)
 	token = login(password, 200)
 	verify()
-	var large item
+	var large models.Image
 	check(t, json.Unmarshal(upload(picture(t, 2400, 1200, true), 201), &large))
 	if large.Preview != path+"/"+large.ID+"/preview" {
 		t.Fatal("expected a separate preview URL")
@@ -184,16 +186,40 @@ func TestPrivateFlow(t *testing.T) {
 
 func TestFailedInsertCleansFiles(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "store")
-	check(t, initialize(dir, "a@example.test", "test only password"))
+	check(t, database.Initialize(dir, "a@example.test", "test only password"))
 	s, err := openServer(dir)
 	check(t, err)
 	defer s.db.Close()
 	_, err = s.db.Exec("DROP TABLE images")
 	check(t, err)
-	if s.save(item{ID: "test"}, map[string][]byte{"original": {1}, "thumbnail": {2}}, nil, nil) == nil {
+	if s.save(1, models.Image{ID: "test"}, map[string][]byte{"original": {1}, "thumbnail": {2}}, nil, nil) == nil {
 		t.Fatal("expected failure")
 	}
 	if _, err = os.Stat(filepath.Join(dir, "test")); !os.IsNotExist(err) {
 		t.Fatal("orphan directory")
 	}
+}
+
+type testHost struct {
+	URL   string
+	Close func()
+}
+
+func (h *testHost) Client() *http.Client { return http.DefaultClient }
+
+func openServer(dir string) (*server, error) {
+	db, err := database.Open(dir)
+	if err != nil {
+		return nil, err
+	}
+	return newServer(db, dir), nil
+}
+
+func serve(t *testing.T, s *server) *testHost {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	check(t, err)
+	app := s.routes()
+	done := make(chan error, 1)
+	go func() { done <- app.Listener(ln) }()
+	return &testHost{URL: "http://" + ln.Addr().String(), Close: func() { check(t, app.Shutdown()); check(t, <-done) }}
 }

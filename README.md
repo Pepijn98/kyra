@@ -1,16 +1,16 @@
 # Kyra
 
-Kyra is a self-hosted file manager for personal screenshots and occasional larger files. The goal is to take a screenshot with ShareX, upload it to your own server, and get a link on your clipboard ready to paste.
+Kyra is an invite-only file host. Members upload screenshots and share direct links. Anyone with a live link can download the image without signing in. The rest of each member’s library stays private.
 
 ## Development status
 
-Kyra v2 has a local, single-owner HTTP API built with Go’s `net/http` package and SQLite. Upload PNG or JPEG files, list the newest 100 images, retrieve private files and create revocable links. See the [roadmap](TODO.md) for remaining work.
+Kyra v2 runs locally on Go, Fiber v3 and SQLite. The API supports PNG and JPEG uploads, a list of each member’s newest 100 images, ShareX device credentials and revocable links. General file uploads and the new dashboard are on the [roadmap](TODO.md).
 
 **Keep this build local.** The server binds to 127.0.0.1. Ordinary uploads are private. Anyone who can reach the server and has a live `/s/` link can read that original, including any embedded metadata. Loopback URLs only work on this machine. Discord and remote recipients cannot fetch them. Never serve the data directory as static files.
 
 ## Local setup
 
-Use Go 1.25 and PowerShell 7 from the repository root. Go downloads the pinned modules on first build. No frontend assets, C compiler, libvips, .env or remote database are required.
+Use Go 1.26 and PowerShell 7 from the repository root. Go downloads the pinned modules on first build. No frontend assets, C compiler, libvips, .env or remote database are required.
 
 ```powershell
 $env:CGO_ENABLED = '0'
@@ -33,7 +33,7 @@ try {
 .\kyra.exe -data kyra-data -port 8080
 ```
 
-On subsequent runs use only the last command. Keep the database and image subdirectories together. Before upgrading an existing store, stop Kyra and back up the entire data directory. Start with the same `-data` path and omit `-init`. Startup upgrades [schema v1](schema.sql) to [v2](sharing.sql) in one transaction, adding device and share tables without publishing existing images. Unknown versions are rejected. There is no downgrade or legacy Turso import.
+On subsequent runs use only the last command. Before upgrading, stop Kyra and back up the entire data directory, including images. Start with the same `-data` path and omit `-init`. Startup upgrades [v1](database/schema.sql) or [v2](database/sharing.sql) to [schema v3](database/accounts.sql) in one transaction. Existing images, devices and links stay with the original owner. Unknown versions are rejected. There is no downgrade or legacy Turso import.
 
 ## Local smoke test
 
@@ -51,10 +51,35 @@ foreach ($url in $upload.original_url, $upload.thumbnail_url, $upload.preview_ur
     (Invoke-WebRequest "http://127.0.0.1:8080$url" -Headers $headers).StatusCode
     (Invoke-WebRequest "http://127.0.0.1:8080$url" -SkipHttpErrorCheck).StatusCode
 }
-Invoke-RestMethod "$api/auth/logout" -Method Post -Headers $headers
 ```
 
-Each pair should return 200 with a valid token and 401 without one. [TestPrivateFlow](backend_test.go) exercises this flow automatically using generated files and a disposable owner.
+Each pair should return 200 with a valid token and 401 without one. [TestPrivateFlow](routes/backend_test.go) exercises this flow automatically using generated files and a disposable owner.
+
+## Invite a member
+
+Only the initial owner can issue codes. In the authenticated PowerShell session above, create one code per person and pass it to the recipient privately.
+
+```powershell
+(Invoke-RestMethod "$api/invites" -Method Post -Headers $headers).invite
+```
+
+In a separate PowerShell session on the same machine, register the new member. A successful registration consumes the code. A duplicate email returns 409 and leaves the code usable. Missing, invalid or reused codes return 403. Unused codes currently have no expiry.
+
+```powershell
+$api = 'http://127.0.0.1:8080/api/v2'
+$account = @{
+    email = Read-Host 'Member email'
+    password = Read-Host 'New password (12–72 bytes)' -MaskInput
+    invite = Read-Host 'Invitation code' -MaskInput
+}
+Invoke-RestMethod "$api/auth/register" -Method Post -ContentType application/json -Body ($account | ConvertTo-Json)
+$account.Remove('invite')
+$session = Invoke-RestMethod "$api/auth/login" -Method Post -ContentType application/json -Body ($account | ConvertTo-Json)
+Remove-Variable account
+$headers = @{Authorization="Bearer $($session.token)"}
+```
+
+Members manage only their own uploads, devices and links. The owner can invite people but cannot browse their private files.
 
 ## ShareX and direct links
 
@@ -68,7 +93,7 @@ Invoke-WebRequest "$api/devices/sharex.sxcu" -Method Post -Headers $headers -Con
 
 The exported destination **shares every image sent to it**. It posts the multipart field `image` to `/api/v2/images/shared` and extracts `{json:url}`. The same device may send a private upload to `POST /api/v2/images`. It cannot browse, read private files, manage devices or share existing images. Use the same port after restart.
 
-To share an existing upload as the owner, keep the returned URL private except for intended recipients. Each call creates an independent link. The list returns management IDs and timestamps. Only creation returns the URL.
+To share your own existing upload, keep the returned URL private except for intended recipients. Each call creates an independent link. The list returns management IDs and timestamps. Only creation returns the URL.
 
 ```powershell
 $link = Invoke-RestMethod "$api/images/$($upload.id)/shares" -Method Post -Headers $headers
@@ -87,7 +112,9 @@ Invoke-RestMethod "$api/devices/$deviceID" -Method Delete -Headers $headers
 
 Revoking a device stops future uploads. Revoke its links separately. Credentials and links survive restart and have no automatic expiry. SQLite stores only secret digests. Link responses use `Cache-Control: no-store`. Revocation prevents new reads but cannot recall downloaded copies or stop a response already streaming.
 
-Run `go test -count=1 -v -run 'TestShareX|TestUpgradeSharing' .` for the HTTP simulation and migration checks. A separate local smoke test upgraded an 8e43cc0 store and replayed the exported settings across process restarts. Desktop ShareX import, capture, clipboard and Discord delivery remain untested.
+When done, sign out with `Invoke-RestMethod "$api/auth/logout" -Method Post -Headers $headers`.
+
+Run `go test -count=1 -v ./routes ./database` for the HTTP, invitation and migration checks. Desktop ShareX import, capture, clipboard and Discord delivery remain untested.
 
 ## Image storage and limits
 
@@ -98,9 +125,10 @@ Run `go test -count=1 -v -run 'TestShareX|TestUpgradeSharing' .` for the HTTP si
 
 ## Exploring the code
 
-- [Startup and storage](main.go) and [private routes](routes.go)
-- [Upload and retrieval](images.go) and [image processing](process.go)
-- [Device and link management](sharing.go) and [sharing tests](sharing_test.go)
+- [Startup](main.go), [configuration](config/init.go) and [database](database/connect.go)
+- [Fiber routes](routes/api.go), [login and invitations](routes/auth.go) and [access checks](middleware/authenticate.go)
+- [Data models](models/common.go), [uploads](routes/images.go) and [image processing](utils/images.go)
+- [Device and link management](routes/sharing.go) and [sharing tests](routes/sharing_test.go)
 - [Legacy Vue source](template/src) remains separate from the server. Svelte 5 is planned.
 
 Development happens on [v2](https://github.com/Pepijn98/kyra/tree/v2). The signed [v1-archive](https://github.com/Pepijn98/kyra/tree/v1-archive) tag preserves the last snapshot of the original [next](https://github.com/Pepijn98/kyra/tree/next) branch.
