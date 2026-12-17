@@ -25,7 +25,7 @@
 <script setup lang="ts">
 import { ElNotification } from "element-plus";
 
-import { isApiResponse } from "~/api/ApiService";
+import { isOkResponse } from "~/api/ApiService";
 import Logo from "~/components/Logo.vue";
 
 const router = useRouter();
@@ -43,7 +43,7 @@ async function login(): Promise<void> {
     // TODO: Validate email and password.
 
     const resp = await api.auth.login(email.value, password.value);
-    if (isApiResponse(resp)) {
+    if (isOkResponse(resp)) {
         userStore.addUser(resp.data.user);
         router.push(`/dashboard/${userStore.user!.id}/profile`);
     } else {

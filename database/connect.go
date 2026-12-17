@@ -7,21 +7,27 @@ import (
 
 	"github.com/Pepijn98/kyra/utils"
 
-	_ "github.com/go-sql-driver/mysql"
-	_ "github.com/mattn/go-sqlite3"
+	_ "github.com/tursodatabase/libsql-client-go/libsql"
 )
 
 var DB *sql.DB
 
 func Connect() error {
-	dsn := os.Getenv("DSN")
-	if utils.IsEmptyString(dsn) {
-		return fmt.Errorf("DSN is not set in .env file")
+	var err error
+
+	db := os.Getenv("TURSO_DATABASE")
+	if utils.IsEmptyString(db) {
+		return fmt.Errorf("TURSO_DATABASE is not set in .env file")
 	}
 
-	// FIXME Temporary using in memory sqlite3 database until I find an alternative to planetscale
-	var err error
-	DB, err = sql.Open("sqlite3", ":memory:")
+	token := os.Getenv("TURSO_TOKEN")
+	if utils.IsEmptyString(token) {
+		return fmt.Errorf("TURSO_TOKEN is not set in .env file")
+	}
+
+	url := fmt.Sprintf("https://%s.turso.io?authToken=%s", db, token)
+
+	DB, err = sql.Open("libsql", url)
 	if err != nil {
 		return err
 	}

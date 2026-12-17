@@ -21,6 +21,15 @@ type User struct {
 	CreatedAt string    `json:"created_at"`
 }
 
+type NewUser struct {
+	Id        string
+	Email     string
+	Username  string
+	Token     string
+	Role      RoleLevel
+	CreatedAt string
+}
+
 type ErrorResponse struct {
 	Success bool   `json:"success"`
 	Code    int    `json:"code"`

@@ -61,7 +61,7 @@ func main() {
 	config.Init(host, jwt_secret)
 
 	// Define the app configuration
-	app := InitRoutes()
+	app := CreateApp()
 	defer app.Shutdown()
 
 	app.Listen(fmt.Sprintf(":%s", port))

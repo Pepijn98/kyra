@@ -49,7 +49,7 @@ const toggleDark = useToggle(isDark);
 const isRevealed = ref(false);
 const avatarWidth = ref("0px");
 const createdAt = computed(() => {
-    const date = new Date(userStore.user?.createdAt || "");
+    const date = new Date(userStore.user?.created_at || "");
     return date.toUTCString();
 });
 

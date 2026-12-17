@@ -9,11 +9,6 @@ export type ApiResponse = {
     data?: Record<string, unknown>;
 };
 
-// export type UserResponse = ApiResponse & {
-//     data: {
-//         user: User
-//     }
-// }
 export interface UserResponse extends ApiResponse {
     data: {
         user: User;
@@ -26,20 +21,25 @@ export type ErrorResponse = {
     message: string;
 };
 
-export function isApiResponse<T extends ApiResponse>(response: T | ErrorResponse): response is T {
+export function isOkResponse<T extends ApiResponse>(response: T | ErrorResponse): response is T {
     return response.statusCode >= 200 && response.statusCode < 400;
 }
 
-// export function isErrorResponse<T extends ErrorResponse>(response: ApiResponse | T): response is T {
-//     return !(response.statusCode >= 200 && response.statusCode < 400);
-// }
+export function isErrorResponse<T extends ErrorResponse>(response: ApiResponse | T): response is T {
+    return !isOkResponse(response);
+}
 
 export class ApiService {
     api: typeof ky;
     baseUrl: string;
 
-    constructor(resource: string) {
-        this.baseUrl = `${import.meta.env.VITE_HOST}/api/v2/${resource}`;
+    /**
+     * Create Ky instance with base URL
+     * @param resource which resource to use (eg. "auth", "users", "images")
+     * @param version defaults to v2
+     */
+    constructor(resource: string, version = 2) {
+        this.baseUrl = `${import.meta.env.VITE_HOST}/api/v${version}/${resource}`;
         this.api = ky.create({
             prefixUrl: this.baseUrl,
         });

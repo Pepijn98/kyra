@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"log"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/Pepijn98/kyra/middleware"
@@ -23,7 +22,7 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/recover"
 )
 
-func InitRoutes() *fiber.App {
+func CreateApp() *fiber.App {
 	app := fiber.New(fiber.Config{
 		JSONEncoder: json.Marshal,
 		JSONDecoder: json.Unmarshal,
@@ -62,13 +61,17 @@ func InitRoutes() *fiber.App {
 	app.Static("/images", "./images", static_ops)
 	app.Static("/thumbnails", "./thumbnails", static_ops)
 
+	// app.Static("/", "./template/dist", fiber.Static{
+	// 	Compress: true,
+	// })
+	// app.Get("/", func(ctx *fiber.Ctx) error {
+	// 	return ctx.SendFile("./client/dist/index.html", true)
+	// })
+
 	app.All("/*", filesystem.New(filesystem.Config{
 		Root:   template.Dist(),
 		Index:  "index.html",
 		MaxAge: 60,
-		Next: func(c *fiber.Ctx) bool {
-			return strings.Contains(c.Path(), "/api")
-		},
 	}))
 
 	api := app.Group("/api")
