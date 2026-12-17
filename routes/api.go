@@ -12,7 +12,7 @@ import (
 
 type server struct {
 	db              *sql.DB
-	dir             string
+	dir, uploadsDir string
 	auth            *middleware.Auth
 	uploads, logins chan struct{}
 	inviteTTL       time.Duration
@@ -21,13 +21,14 @@ type server struct {
 
 func newServer(db *sql.DB, cfg config.Config) *server {
 	return &server{
-		db:        db,
-		dir:       cfg.DataDir,
-		inviteTTL: cfg.InviteTTL,
-		now:       time.Now,
-		auth:      middleware.New(db),
-		uploads:   make(chan struct{}, 1),
-		logins:    make(chan struct{}, 1),
+		db:         db,
+		dir:        cfg.DataDir,
+		uploadsDir: cfg.UploadDir,
+		inviteTTL:  cfg.InviteTTL,
+		now:        time.Now,
+		auth:       middleware.New(db),
+		uploads:    make(chan struct{}, 1),
+		logins:     make(chan struct{}, 1),
 	}
 }
 
@@ -61,14 +62,17 @@ func (s *server) routes() *fiber.App {
 		c.Set("Referrer-Policy", "no-referrer")
 		return c.Next()
 	})
-	app.Get("/s/:secret", s.publicImage)
+	for _, kind := range []string{"images", "files", "thumbnails", "previews"} {
+		app.Get("/"+kind+"/:uuid/:name", s.staticUpload(kind))
+	}
 	api := app.Group("/api/v2")
 	api.Post("/auth/login", s.login)
 	api.Post("/auth/register", s.register)
-	api.Post("/images", s.auth.Upload, s.upload)
-	api.Post("/images/shared", s.auth.Upload, s.uploadShared)
+	api.Post("/images", s.auth.Upload, s.limitUploads, s.upload)
+	api.Post("/files", s.auth.Upload, s.limitUploads, s.uploadFile)
+	api.Get("/sharex.sxcu", s.auth.Upload, shareX)
 
-	// Only account sessions may manage files, invitations, links and devices.
+	// Only account sessions may manage files, invitations and the upload token.
 	app.Use(s.auth.Session)
 	api.Get("/auth/me", s.me)
 	api.Post("/auth/logout", s.auth.Logout)
@@ -77,11 +81,17 @@ func (s *server) routes() *fiber.App {
 	api.Delete("/invites/:id", middleware.Owner, s.revokeInvite)
 	api.Get("/images", s.list)
 	api.Get("/images/:id/:kind", s.retrieve)
-	api.Post("/images/:id/shares", s.createShare)
-	api.Post("/devices/sharex.sxcu", s.exportDevice)
-	api.Get("/devices", s.listDevices)
-	api.Delete("/devices/:id", s.revokeDevice)
-	api.Get("/shares", s.listShares)
-	api.Delete("/shares/:id", s.revokeShare)
+	api.Get("/files", s.listFiles)
+	api.Post("/auth/token", s.regenerateToken)
 	return app
+}
+
+func (s *server) limitUploads(c fiber.Ctx) error {
+	select {
+	case s.uploads <- struct{}{}:
+		defer func() { <-s.uploads }()
+		return c.Next()
+	default:
+		return fiber.ErrTooManyRequests
+	}
 }

@@ -4,6 +4,7 @@ go 1.26.0
 
 require (
 	github.com/gofiber/fiber/v3 v3.8.0
+	github.com/google/uuid v1.6.0
 	golang.org/x/crypto v0.61.0
 	golang.org/x/image v0.34.0
 	modernc.org/sqlite v1.44.3
@@ -13,7 +14,6 @@ require (
 	github.com/dustin/go-humanize v1.0.1 // indirect
 	github.com/gofiber/schema v1.11.2 // indirect
 	github.com/gofiber/utils/v2 v2.6.6 // indirect
-	github.com/google/uuid v1.6.0 // indirect
 	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect

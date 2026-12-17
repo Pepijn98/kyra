@@ -11,6 +11,7 @@ import (
 	"github.com/Pepijn98/kyra/middleware"
 	"github.com/Pepijn98/kyra/models"
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -57,8 +58,20 @@ func (s *server) login(c fiber.Ctx) error {
 		return fiber.ErrUnauthorized
 	}
 	token := rand.Text()
+	response := fiber.Map{"token": token}
+	// CLI owners and pre-migration users receive their first token on login.
+	uploadToken := newUploadToken()
+	result, err := s.db.Exec("UPDATE users SET token_hash=? WHERE id=? AND token_hash IS NULL", middleware.Digest(uploadToken), id)
+	if err != nil {
+		return err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return err
+	} else if n == 1 {
+		response["upload_token"] = uploadToken
+	}
 	s.auth.Add(token, models.Session{UserID: id, Expires: time.Now().Add(12 * time.Hour)})
-	return c.JSON(fiber.Map{"token": token})
+	return c.JSON(response)
 }
 
 func (s *server) register(c fiber.Ctx) error {
@@ -90,13 +103,14 @@ func (s *server) register(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	if err = s.redeemInvite(key, b.Email, hash); err != nil {
+	uploadToken := newUploadToken()
+	if err = s.redeemInvite(key, b.Email, hash, middleware.Digest(uploadToken)); err != nil {
 		return err
 	}
-	return c.Status(201).JSON(fiber.Map{"email": b.Email})
+	return c.Status(201).JSON(fiber.Map{"email": b.Email, "upload_token": uploadToken})
 }
 
-func (s *server) redeemInvite(key []byte, email string, hash []byte) error {
+func (s *server) redeemInvite(key []byte, email string, hash, tokenHash []byte) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -112,7 +126,7 @@ func (s *server) redeemInvite(key []byte, email string, hash []byte) error {
 	} else if n != 1 {
 		return fiber.ErrForbidden
 	}
-	res, err = tx.Exec("INSERT INTO users(email,hash) VALUES(?,?) ON CONFLICT(email) DO NOTHING", email, hash)
+	res, err = tx.Exec("INSERT INTO users(email,hash,uuid,token_hash) VALUES(?,?,?,?) ON CONFLICT(email) DO NOTHING", email, hash, uuid.NewString(), tokenHash)
 	if err != nil {
 		return err
 	}
@@ -122,4 +136,14 @@ func (s *server) redeemInvite(key []byte, email string, hash []byte) error {
 		return fiber.ErrConflict
 	}
 	return tx.Commit()
+}
+
+func newUploadToken() string { return "ku_" + rand.Text() }
+
+func (s *server) regenerateToken(c fiber.Ctx) error {
+	token := newUploadToken()
+	if _, err := s.db.Exec("UPDATE users SET token_hash=? WHERE id=?", middleware.Digest(token), middleware.UserID(c)); err != nil {
+		return err
+	}
+	return c.JSON(fiber.Map{"upload_token": token})
 }

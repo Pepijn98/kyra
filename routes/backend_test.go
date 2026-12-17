@@ -12,7 +12,6 @@ import (
 	"mime/multipart"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -74,7 +73,7 @@ func TestProcessing(t *testing.T) {
 	}
 }
 
-func TestPrivateFlow(t *testing.T) {
+func TestImageFlow(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "store")
 	const email = "owner@example.test"
 	const password = "synthetic test password"
@@ -153,52 +152,36 @@ func TestPrivateFlow(t *testing.T) {
 	verify := func() {
 		var list struct{ Images []models.Image }
 		check(t, json.Unmarshal(req("GET", path, token, "", nil, 200), &list))
-		if len(list.Images) != 1 || list.Images[0] != i {
+		if len(list.Images) != 1 || list.Images[0].ID != i.ID || list.Images[0].Original != i.Original {
 			t.Fatal("metadata mismatch")
 		}
-		for _, url := range []string{i.Original, i.Thumbnail, "/images/" + i.ID, "/thumbnails/" + i.ID, path} {
+		for _, url := range []string{"/images/" + i.ID, "/thumbnails/" + i.ID, path} {
 			req("GET", url, "", "", nil, 401)
 		}
-		if !bytes.Equal(req("GET", i.Original, token, "", nil, 200), src) {
+		if !bytes.Equal(req("GET", i.Original, "", "", nil, 200), src) {
 			t.Fatal("original mismatch")
 		}
-		dimensions(t, req("GET", i.Thumbnail, token, "", nil, 200), 360, 360)
+		dimensions(t, req("GET", i.Thumbnail, "", "", nil, 200), 360, 360)
 	}
 	verify()
 	stop()
 	stop = func() {}
 	stop = start()
-	req("GET", i.Original, token, "", nil, 401)
+	req("GET", path, token, "", nil, 401)
 	token = login(password, 200)
 	verify()
 	var large models.Image
 	check(t, json.Unmarshal(upload(picture(t, 2400, 1200, true), 201), &large))
-	if large.Preview != path+"/"+large.ID+"/preview" {
+	if large.Preview == large.Original || large.Preview == "" {
 		t.Fatal("expected a separate preview URL")
 	}
-	req("GET", large.Preview, "", "", nil, 401)
+	req("GET", large.Preview, "", "", nil, 200)
 	dimensions(t, req("GET", large.Preview, token, "", nil, 200), 2000, 1000)
 	req("GET", path+"/"+large.ID+"/unknown", token, "", nil, 404)
 	req("GET", path+"/missing/original", token, "", nil, 404)
 	req("POST", "/api/v2/auth/logout", token, "", nil, 204)
-	req("GET", i.Thumbnail, token, "", nil, 401)
-	req("GET", large.Preview, token, "", nil, 401)
-}
-
-func TestFailedInsertCleansFiles(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "store")
-	check(t, database.Initialize(dir, "a@example.test", "test only password"))
-	s, err := openServer(dir)
-	check(t, err)
-	defer s.db.Close()
-	_, err = s.db.Exec("DROP TABLE images")
-	check(t, err)
-	if s.save(1, models.Image{ID: "test"}, map[string][]byte{"original": {1}, "thumbnail": {2}}, nil, nil) == nil {
-		t.Fatal("expected failure")
-	}
-	if _, err = os.Stat(filepath.Join(dir, "test")); !os.IsNotExist(err) {
-		t.Fatal("orphan directory")
-	}
+	req("GET", path, token, "", nil, 401)
+	req("GET", large.Preview, token, "", nil, 200)
 }
 
 type testHost struct {
@@ -213,7 +196,7 @@ func openServer(dir string) (*server, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newServer(db, config.Config{DataDir: dir, InviteTTL: config.DefaultInviteTTL}), nil
+	return newServer(db, config.Config{DataDir: dir, UploadDir: filepath.Dir(dir), InviteTTL: config.DefaultInviteTTL}), nil
 }
 
 func serve(t *testing.T, s *server) *testHost {

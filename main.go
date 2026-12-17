@@ -24,6 +24,9 @@ func main() {
 		log.Fatal(err)
 	}
 	defer db.Close()
+	if err := os.MkdirAll(cfg.UploadDir, 0755); err != nil {
+		log.Fatal(err)
+	}
 	app := routes.CreateApp(db, cfg)
 	if err := app.Listen(fmt.Sprintf("127.0.0.1:%d", cfg.Port)); err != nil {
 		log.Fatal(err)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/Pepijn98/kyra/config"
 	"github.com/Pepijn98/kyra/models"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 	_ "modernc.org/sqlite"
 )
@@ -24,6 +25,31 @@ var sharingSchema string
 
 //go:embed accounts.sql
 var accountsSchema string
+
+//go:embed uploads.sql
+var uploadSchema string
+
+func upgradeUploads(tx *sql.Tx) error {
+	if _, err := tx.Exec(uploadSchema); err != nil {
+		return err
+	}
+	// Assign one stable storage directory to each existing account.
+	rows, err := tx.Query("SELECT id FROM users")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("UPDATE users SET uuid=? WHERE id=?", uuid.NewString(), id); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
 
 func database(dir string) (*sql.DB, error) {
 	db, err := sql.Open("sqlite", filepath.Join(dir, "kyra.sqlite"))
@@ -72,6 +98,9 @@ func Initialize(dir, email, password string) error {
 	if err = upgradeInvites(tx, config.DefaultInviteTTL); err != nil {
 		return err
 	}
+	if err = upgradeUploads(tx); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
@@ -103,7 +132,7 @@ func migrate(db *sql.DB, ttl time.Duration) error {
 	if err = tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version < 1 || version > 4 {
+	if version < 1 || version > 5 {
 		return fmt.Errorf("unsupported schema version %d", version)
 	}
 	if version == 1 {
@@ -119,6 +148,11 @@ func migrate(db *sql.DB, ttl time.Duration) error {
 	if version < 4 {
 		if err = upgradeInvites(tx, ttl); err != nil {
 			return fmt.Errorf("upgrade invitations: %w", err)
+		}
+	}
+	if version < 5 {
+		if err = upgradeUploads(tx); err != nil {
+			return fmt.Errorf("upgrade uploads: %w", err)
 		}
 	}
 	var owner int

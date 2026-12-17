@@ -1,8 +1,6 @@
 package models
 
-import (
-	"time"
-)
+import "time"
 
 type Session struct {
 	UserID  int64
@@ -10,6 +8,8 @@ type Session struct {
 }
 
 type Image struct {
+	Name      string `json:"name,omitempty"`
+	URL       string `json:"url,omitempty"`
 	ID        string `json:"id"`
 	MIME      string `json:"mime"`
 	Width     int    `json:"width"`
@@ -22,7 +22,19 @@ type Image struct {
 	Preview   string `json:"preview_url"`
 }
 
-func (i *Image) Links() {
+func (i *Image) Links(origin, user string) {
+	if i.Name != "" {
+		i.Original = "/images/" + user + "/" + i.Name
+		i.URL = origin + i.Original
+		i.Thumbnail = "/thumbnails/" + user + "/" + i.ID + ".jpeg"
+		i.Preview = i.Original
+		if max(i.Width, i.Height) > 2000 {
+			i.Preview = "/previews/" + user + "/" + i.ID + ".jpeg"
+		}
+		return
+	}
+	// Older originals were never intended to be public.
+
 	base := "/api/v2/images/" + i.ID + "/"
 	i.Original = base + "original"
 	i.Thumbnail = base + "thumbnail"
@@ -32,8 +44,10 @@ func (i *Image) Links() {
 	}
 }
 
-type Device struct {
+type File struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
+	Size    int    `json:"size"`
 	Created string `json:"created_at"`
+	URL     string `json:"url"`
 }

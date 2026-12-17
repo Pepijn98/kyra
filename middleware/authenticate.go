@@ -44,16 +44,16 @@ func Digest(secret string) []byte { sum := sha256.Sum256([]byte(secret)); return
 
 func (a *Auth) Upload(c fiber.Ctx) error {
 	token, ok := strings.CutPrefix(c.Get("Authorization"), "Bearer ")
-	if !ok || !strings.HasPrefix(token, "kd_") {
+	if !ok || !strings.HasPrefix(token, "ku_") {
 		return a.Session(c)
 	}
 	key := Digest(token)
 	var id int64
-	if a.DB.QueryRow("SELECT user_id FROM devices WHERE digest=?", key).Scan(&id) != nil {
+	if a.DB.QueryRow("SELECT id FROM users WHERE token_hash=?", key).Scan(&id) != nil {
 		return fiber.ErrUnauthorized
 	}
 	c.Locals("userID", id)
-	c.Locals("device", key)
+	c.Locals("uploadKey", key)
 	return c.Next()
 }
 

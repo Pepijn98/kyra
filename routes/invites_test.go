@@ -37,13 +37,12 @@ func TestInvitedUploader(t *testing.T) {
 	call("POST", "/auth/register", "", credentials{Email: "@", Password: pass, Invite: invite}, 400)
 	call("POST", "/auth/register", "", credentials{Email: "Member <member@example.test>", Password: pass, Invite: invite}, 400)
 	call("POST", "/auth/register", "", credentials{Email: "owner@example.test", Password: pass, Invite: invite}, 409)
-	call("POST", "/auth/register", "", member, 201)
+	registration := call("POST", "/auth/register", "", member, 201)
 	call("POST", "/auth/register", "", credentials{Email: "other@example.test", Password: pass, Invite: invite}, 403)
 	member.Invite = ""
 	token := call("POST", "/auth/login", "", member, 200)["token"].(string)
 	call("POST", "/invites", token, nil, 403)
-	export := call("POST", "/devices/sharex.sxcu", token, map[string]string{"name": "Member PC"}, 201)
-	auth := export["Headers"].(map[string]any)["Authorization"].(string)
+	auth := "Bearer " + registration["upload_token"].(string)
 	pending := call("POST", "/invites", owner, nil, 201)
 	path := "/invites/" + pending["id"].(string)
 	for who, status := range map[string]int{"": 401, token: 403, strings.TrimPrefix(auth, "Bearer "): 401} {
@@ -52,9 +51,6 @@ func TestInvitedUploader(t *testing.T) {
 		call("DELETE", path, who, nil, status)
 	}
 	call("DELETE", path, owner, nil, 204)
-	devices := call("GET", "/devices", token, nil, 200)["devices"].([]any)
-	deviceID := devices[0].(map[string]any)["id"].(string)
-	call("DELETE", "/devices/"+deviceID, owner, nil, 404)
 	src := picture(t, 30, 20, false)
 	var buf bytes.Buffer
 	writer := multipart.NewWriter(&buf)
@@ -63,7 +59,7 @@ func TestInvitedUploader(t *testing.T) {
 	_, err = part.Write(src)
 	check(t, err)
 	check(t, writer.Close())
-	req, err := http.NewRequest("POST", host.URL+"/api/v2/images/shared", &buf)
+	req, err := http.NewRequest("POST", host.URL+"/api/v2/images", &buf)
 	check(t, err)
 	req.Header.Set("Authorization", auth)
 	req.Header.Set("Content-Type", writer.FormDataContentType())
@@ -73,20 +69,15 @@ func TestInvitedUploader(t *testing.T) {
 	if resp.StatusCode != 201 {
 		t.Fatal(resp.Status)
 	}
-	var link share
+	var link models.Image
 	check(t, json.NewDecoder(resp.Body).Decode(&link))
-	for _, name := range []string{"devices", "images", "shares"} {
-		for account, want := range map[string]int{owner: 0, token: 1} {
-			list := call("GET", "/"+name, account, nil, 200)[name].([]any)
-			if len(list) != want {
-				t.Fatalf("%s list has %d items, expected %d", name, len(list), want)
-			}
+	for account, want := range map[string]int{owner: 0, token: 1} {
+		list := call("GET", "/images", account, nil, 200)["images"].([]any)
+		if len(list) != want {
+			t.Fatalf("images list has %d items, expected %d", len(list), want)
 		}
 	}
-	call("DELETE", "/devices/"+deviceID, token, nil, 204)
-	call("GET", "/images/"+link.ImageID+"/original", owner, nil, 404)
-	call("POST", "/images/"+link.ImageID+"/shares", owner, nil, 404)
-	call("DELETE", "/shares/"+link.ID, owner, nil, 404)
+	call("GET", "/images/"+link.ID+"/original", owner, nil, 404)
 	download, err := host.Client().Get(link.URL)
 	check(t, err)
 	defer download.Body.Close()
@@ -94,13 +85,6 @@ func TestInvitedUploader(t *testing.T) {
 	check(t, err)
 	if download.StatusCode != 200 || !bytes.Equal(src, data) {
 		t.Fatal("anonymous download failed")
-	}
-	call("DELETE", "/shares/"+link.ID, token, nil, 204)
-	revoked, err := host.Client().Get(link.URL)
-	check(t, err)
-	defer revoked.Body.Close()
-	if revoked.StatusCode != 404 {
-		t.Fatal("revoked member link is still active")
 	}
 }
 
@@ -176,7 +160,7 @@ func TestInviteLifecycle(t *testing.T) {
 	call("DELETE", "/invites/"+id, "owner", nil, 204)
 	// A signup that already completed the initial digest check must still fail
 	// if the owner revoked the code during password hashing.
-	if err := s.redeemInvite(hash, candidate.Email, []byte("fixture")); err != fiber.ErrForbidden {
+	if err := s.redeemInvite(hash, candidate.Email, []byte("fixture"), middleware.Digest("test")); err != fiber.ErrForbidden {
 		t.Fatal("in-flight signup accepted a revoked invitation")
 	}
 	call("DELETE", "/invites/"+id, "owner", nil, 404)
