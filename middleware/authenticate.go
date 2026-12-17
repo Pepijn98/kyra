@@ -9,6 +9,7 @@ import (
 
 	"github.com/Pepijn98/kyra/models"
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 )
 
 type Auth struct {
@@ -38,7 +39,7 @@ func (a *Auth) Logout(c fiber.Ctx) error {
 	return c.SendStatus(204)
 }
 
-func UserID(c fiber.Ctx) int64 { return c.Locals("userID").(int64) }
+func UserID(c fiber.Ctx) uuid.UUID { return c.Locals("userID").(uuid.UUID) }
 
 func Digest(secret string) []byte { sum := sha256.Sum256([]byte(secret)); return sum[:] }
 
@@ -48,7 +49,7 @@ func (a *Auth) Upload(c fiber.Ctx) error {
 		return a.Session(c)
 	}
 	key := Digest(token)
-	var id int64
+	var id uuid.UUID
 	if a.DB.QueryRow("SELECT id FROM users WHERE token_hash=?", key).Scan(&id) != nil {
 		return fiber.ErrUnauthorized
 	}
@@ -66,11 +67,12 @@ func (a *Auth) Session(c fiber.Ctx) error {
 		return fiber.ErrUnauthorized
 	}
 	c.Locals("userID", session.UserID)
+	c.Locals("isOwner", session.IsOwner)
 	return c.Next()
 }
 
 func Owner(c fiber.Ctx) error {
-	if UserID(c) != 1 {
+	if c.Locals("isOwner") != true {
 		return fiber.ErrForbidden
 	}
 	return c.Next()

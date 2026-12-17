@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/Pepijn98/kyra/database"
-	"github.com/google/uuid"
 )
 
 func TestAccountUploads(t *testing.T) {
@@ -78,9 +77,7 @@ func TestAccountUploads(t *testing.T) {
 	upload("image", "x.png", token, png, 401)
 	call("GET", "/sharex.sxcu", token, nil, 401)
 	file := upload("file", "../../hello.HTML", next, []byte("hello"), 201)
-	var user string
-	check(t, s.db.QueryRow("SELECT uuid FROM users WHERE id=1").Scan(&user))
-	check(t, uuid.Validate(user))
+	user := testOwnerID(t, s).String()
 	for _, tc := range []struct {
 		url, kind, ext string
 		data           []byte

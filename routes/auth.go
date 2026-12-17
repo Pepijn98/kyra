@@ -45,9 +45,10 @@ func (s *server) login(c fiber.Ctx) error {
 	default:
 		return fiber.ErrTooManyRequests
 	}
-	var id int64
+	var id uuid.UUID
+	var isOwner bool
 	var hash []byte
-	err = s.db.QueryRow("SELECT id,hash FROM users WHERE email=?", b.Email).Scan(&id, &hash)
+	err = s.db.QueryRow("SELECT id,hash,is_owner FROM users WHERE email=?", b.Email).Scan(&id, &hash, &isOwner)
 	if errors.Is(err, sql.ErrNoRows) {
 		return fiber.ErrUnauthorized
 	}
@@ -70,7 +71,7 @@ func (s *server) login(c fiber.Ctx) error {
 	} else if n == 1 {
 		response["upload_token"] = uploadToken
 	}
-	s.auth.Add(token, models.Session{UserID: id, Expires: time.Now().Add(12 * time.Hour)})
+	s.auth.Add(token, models.Session{UserID: id, IsOwner: isOwner, Expires: time.Now().Add(12 * time.Hour)})
 	return c.JSON(response)
 }
 
@@ -126,7 +127,11 @@ func (s *server) redeemInvite(key []byte, email string, hash, tokenHash []byte) 
 	} else if n != 1 {
 		return fiber.ErrForbidden
 	}
-	res, err = tx.Exec("INSERT INTO users(email,hash,uuid,token_hash) VALUES(?,?,?,?) ON CONFLICT(email) DO NOTHING", email, hash, uuid.NewString(), tokenHash)
+	id, err := uuid.NewV7()
+	if err != nil {
+		return err
+	}
+	res, err = tx.Exec("INSERT INTO users(id,email,hash,token_hash) VALUES(?,?,?,?) ON CONFLICT(email) DO NOTHING", id, email, hash, tokenHash)
 	if err != nil {
 		return err
 	}

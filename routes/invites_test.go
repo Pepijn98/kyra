@@ -16,6 +16,7 @@ import (
 	"github.com/Pepijn98/kyra/middleware"
 	"github.com/Pepijn98/kyra/models"
 	"github.com/gofiber/fiber/v3"
+	"github.com/google/uuid"
 )
 
 func TestInvitedUploader(t *testing.T) {
@@ -38,6 +39,11 @@ func TestInvitedUploader(t *testing.T) {
 	call("POST", "/auth/register", "", credentials{Email: "Member <member@example.test>", Password: pass, Invite: invite}, 400)
 	call("POST", "/auth/register", "", credentials{Email: "owner@example.test", Password: pass, Invite: invite}, 409)
 	registration := call("POST", "/auth/register", "", member, 201)
+	var memberID uuid.UUID
+	check(t, s.db.QueryRow("SELECT id FROM users WHERE email=? AND is_owner=0", member.Email).Scan(&memberID))
+	if memberID.Version() != 7 || memberID == testOwnerID(t, s) {
+		t.Fatal("expected distinct UUIDv7 member")
+	}
 	call("POST", "/auth/register", "", credentials{Email: "other@example.test", Password: pass, Invite: invite}, 403)
 	member.Invite = ""
 	token := call("POST", "/auth/login", "", member, 200)["token"].(string)
@@ -71,6 +77,9 @@ func TestInvitedUploader(t *testing.T) {
 	}
 	var link models.Image
 	check(t, json.NewDecoder(resp.Body).Decode(&link))
+	if !strings.HasPrefix(link.Original, "/images/"+memberID.String()+"/") {
+		t.Fatal("member image stored under wrong UUID")
+	}
 	for account, want := range map[string]int{owner: 0, token: 1} {
 		list := call("GET", "/images", account, nil, 200)["images"].([]any)
 		if len(list) != want {
@@ -130,7 +139,7 @@ func TestInviteLifecycle(t *testing.T) {
 		s, err = openServer(dir)
 		check(t, err)
 		s.now = func() time.Time { return time.Unix(0, clock.Load()) }
-		s.auth.Add("owner", models.Session{UserID: 1, Expires: time.Now().Add(time.Hour)})
+		s.auth.Add("owner", models.Session{UserID: testOwnerID(t, s), IsOwner: true, Expires: time.Now().Add(time.Hour)})
 		host = serve(t, s)
 	}
 	stop := func() { host.Close(); check(t, s.db.Close()) }

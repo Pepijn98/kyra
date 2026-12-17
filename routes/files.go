@@ -28,12 +28,6 @@ func origin(c fiber.Ctx) string {
 	return "http://127.0.0.1:" + strconv.Itoa(addr.Port)
 }
 
-func (s *server) userUUID(c fiber.Ctx) (string, error) {
-	var user string
-	err := s.db.QueryRow("SELECT uuid FROM users WHERE id=?", middleware.UserID(c)).Scan(&user)
-	return user, err
-}
-
 func readUpload(c fiber.Ctx, field string) ([]byte, string, error) {
 	media, params, err := mime.ParseMediaType(c.Get("Content-Type"))
 	if err != nil || media != "multipart/form-data" || params["boundary"] == "" {
@@ -65,19 +59,16 @@ func (s *server) uploadFile(c fiber.Ctx) error {
 	if err != nil {
 		return err
 	}
-	user, err := s.userUUID(c)
-	if err != nil {
-		return err
-	}
+	user := middleware.UserID(c)
 	ext := strings.ToLower(filepath.Ext(name))
 	if !extension.MatchString(ext) {
 		ext = ".bin"
 	}
 	f := models.File{ID: rand.Text(), Size: len(data), Created: s.now().UTC().Format(time.RFC3339Nano)}
 	f.Name = f.ID + ext
-	path := "/files/" + user + "/" + f.Name
+	path := "/files/" + user.String() + "/" + f.Name
 	f.URL = origin(c) + path
-	err = s.save(c, map[string][]byte{path: data}, "INSERT INTO files(id,name,size,created_at,user_id) VALUES(?,?,?,?,?)", f.ID, f.Name, f.Size, f.Created, middleware.UserID(c))
+	err = s.save(c, map[string][]byte{path: data}, "INSERT INTO files(id,name,size,created_at,user_id) VALUES(?,?,?,?,?)", f.ID, f.Name, f.Size, f.Created, user)
 	if err != nil {
 		return err
 	}
@@ -85,11 +76,8 @@ func (s *server) uploadFile(c fiber.Ctx) error {
 }
 
 func (s *server) listFiles(c fiber.Ctx) error {
-	user, err := s.userUUID(c)
-	if err != nil {
-		return err
-	}
-	rows, err := s.db.Query("SELECT id,name,size,created_at FROM files WHERE user_id=? ORDER BY rowid DESC LIMIT 100", middleware.UserID(c))
+	user := middleware.UserID(c)
+	rows, err := s.db.Query("SELECT id,name,size,created_at FROM files WHERE user_id=? ORDER BY rowid DESC LIMIT 100", user)
 	if err != nil {
 		return err
 	}
@@ -100,7 +88,7 @@ func (s *server) listFiles(c fiber.Ctx) error {
 		if err := rows.Scan(&f.ID, &f.Name, &f.Size, &f.Created); err != nil {
 			return err
 		}
-		f.URL = origin(c) + "/files/" + user + "/" + f.Name
+		f.URL = origin(c) + "/files/" + user.String() + "/" + f.Name
 		files = append(files, f)
 	}
 	if err := rows.Err(); err != nil {
@@ -149,8 +137,8 @@ func (s *server) save(c fiber.Ctx, files map[string][]byte, statement string, ar
 	}
 	// A token rotated during processing must not publish the upload.
 	if key, ok := c.Locals("uploadKey").([]byte); ok {
-		var id int64
-		err = tx.QueryRow("SELECT id FROM users WHERE id=? AND token_hash=?", middleware.UserID(c), key).Scan(&id)
+		var valid int
+		err = tx.QueryRow("SELECT 1 FROM users WHERE id=? AND token_hash=?", middleware.UserID(c), key).Scan(&valid)
 		if errors.Is(err, sql.ErrNoRows) {
 			return fiber.ErrUnauthorized
 		}

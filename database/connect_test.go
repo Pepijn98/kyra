@@ -41,8 +41,8 @@ func TestUpgradeSharing(t *testing.T) {
 		check(t, store.QueryRow("SELECT count(*) FROM images WHERE id='old' AND sha256='digest'").Scan(&count))
 		var email string
 		var hash []byte
-		check(t, store.QueryRow("SELECT email,hash FROM users WHERE id=1").Scan(&email, &hash))
-		if email != "old@example.test" || !bytes.Equal(hash, []byte{0x12, 0x34}) || version != 5 || count != 1 {
+		check(t, store.QueryRow("SELECT email,hash FROM users WHERE is_owner=1").Scan(&email, &hash))
+		if email != "old@example.test" || !bytes.Equal(hash, []byte{0x12, 0x34}) || version != 6 || count != 1 {
 			t.Fatal("migration lost data")
 		}
 		check(t, store.Close())
@@ -75,7 +75,7 @@ func TestUpgradeExistingShares(t *testing.T) {
 		JOIN images i ON i.user_id=u.id
 		JOIN devices d ON d.user_id=u.id
 		JOIN shares s ON s.user_id=u.id AND s.image_id=i.id
-		WHERE u.id=1 AND u.email=? AND d.digest=x'CAFE' AND s.digest=x'BEEF'`, oldOwner).Scan(&count))
+		WHERE u.is_owner=1 AND u.email=? AND d.digest=x'CAFE' AND s.digest=x'BEEF'`, oldOwner).Scan(&count))
 	if count != 1 {
 		t.Fatal("upgrade lost the owner, image, device or link")
 	}
@@ -116,12 +116,12 @@ func TestUpgradeInvitations(t *testing.T) {
 		check(t, db.QueryRow("SELECT id,created_ns,expires_ns FROM invites WHERE digest=x'AB'").Scan(&id, &created, &expires))
 		check(t, db.QueryRow("SELECT count(DISTINCT id) FROM invites").Scan(&count))
 		wantCreated := time.Date(2026, 1, 1, 12, 0, 0, 123456789, time.UTC).UnixNano()
-		if id == "" || (previous != "" && previous != id) || version != 5 || count != 2 ||
+		if id == "" || (previous != "" && previous != id) || version != 6 || count != 2 ||
 			created != wantCreated || expires-created != int64(48*time.Hour) {
 			t.Fatal("unstable migrated invitation")
 		}
 		previous = id
-		check(t, db.QueryRow("SELECT count(*) FROM users WHERE (id=1 AND hash=x'1234') OR (id=2 AND hash=x'3456')").Scan(&count))
+		check(t, db.QueryRow("SELECT count(*) FROM users WHERE (is_owner=1 AND hash=x'1234') OR (is_owner=0 AND hash=x'3456')").Scan(&count))
 		if count != 2 {
 			t.Fatal("accounts changed")
 		}

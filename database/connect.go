@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Pepijn98/kyra/config"
 	"github.com/Pepijn98/kyra/models"
 	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
@@ -34,17 +33,21 @@ func upgradeUploads(tx *sql.Tx) error {
 		return err
 	}
 	// Assign one stable storage directory to each existing account.
-	rows, err := tx.Query("SELECT id FROM users")
+	rows, err := tx.Query("SELECT email FROM users")
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
+		var email string
+		if err := rows.Scan(&email); err != nil {
 			return err
 		}
-		if _, err := tx.Exec("UPDATE users SET uuid=? WHERE id=?", uuid.NewString(), id); err != nil {
+		storageID, err := uuid.NewV7()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec("UPDATE users SET uuid=? WHERE email=?", storageID, email); err != nil {
 			return err
 		}
 	}
@@ -52,7 +55,7 @@ func upgradeUploads(tx *sql.Tx) error {
 }
 
 func database(dir string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite", filepath.Join(dir, "kyra.sqlite"))
+	db, err := sql.Open("sqlite", filepath.Join(dir, "kyra.sqlite")+"?_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, err
 	}
@@ -83,22 +86,14 @@ func Initialize(dir, email, password string) error {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(schema); err != nil {
+	if _, err = tx.Exec(uuidSchema); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(sharingSchema); err != nil {
+	id, err := uuid.NewV7()
+	if err != nil {
 		return err
 	}
-	if _, err = tx.Exec("INSERT INTO owner(id,email,hash) VALUES(1,?,?)", email, hash); err != nil {
-		return err
-	}
-	if _, err = tx.Exec(accountsSchema); err != nil {
-		return err
-	}
-	if err = upgradeInvites(tx, config.DefaultInviteTTL); err != nil {
-		return err
-	}
-	if err = upgradeUploads(tx); err != nil {
+	if _, err = tx.Exec("INSERT INTO users(id,email,hash,is_owner) VALUES(?,?,?,1)", id, email, hash); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -132,7 +127,7 @@ func migrate(db *sql.DB, ttl time.Duration) error {
 	if err = tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version < 1 || version > 5 {
+	if version < 1 || version > 6 {
 		return fmt.Errorf("unsupported schema version %d", version)
 	}
 	if version == 1 {
@@ -155,8 +150,13 @@ func migrate(db *sql.DB, ttl time.Duration) error {
 			return fmt.Errorf("upgrade uploads: %w", err)
 		}
 	}
-	var owner int
-	if err = tx.QueryRow("SELECT id FROM users WHERE id=1").Scan(&owner); err != nil {
+	if version < 6 {
+		if err = upgradeUserIDs(tx); err != nil {
+			return fmt.Errorf("upgrade user IDs: %w", err)
+		}
+	}
+	var owner uuid.UUID
+	if err = tx.QueryRow("SELECT id FROM users WHERE is_owner=1").Scan(&owner); err != nil {
 		return fmt.Errorf("load owner: %w", err)
 	}
 	return tx.Commit()

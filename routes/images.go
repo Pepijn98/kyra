@@ -22,10 +22,7 @@ func (s *server) upload(c fiber.Ctx) error {
 	if err != nil {
 		return fiber.ErrUnsupportedMediaType
 	}
-	user, err := s.userUUID(c)
-	if err != nil {
-		return err
-	}
+	user := middleware.UserID(c)
 	i.ID = rand.Text()
 	i.Name = i.ID + "." + strings.TrimPrefix(i.MIME, "image/")
 	i.Created = s.now().UTC().Format(time.RFC3339Nano)
@@ -35,7 +32,7 @@ func (s *server) upload(c fiber.Ctx) error {
 		files[i.Preview] = preview
 	}
 	err = s.save(c, files, `INSERT INTO images(id,mime,width,height,size,sha256,created_at,public_name,user_id)
- VALUES(?,?,?,?,?,?,?,?,?)`, i.ID, i.MIME, i.Width, i.Height, i.Size, i.SHA256, i.Created, i.Name, middleware.UserID(c))
+ VALUES(?,?,?,?,?,?,?,?,?)`, i.ID, i.MIME, i.Width, i.Height, i.Size, i.SHA256, i.Created, i.Name, user)
 	if err != nil {
 		return err
 	}
@@ -43,12 +40,9 @@ func (s *server) upload(c fiber.Ctx) error {
 }
 
 func (s *server) list(c fiber.Ctx) error {
-	user, err := s.userUUID(c)
-	if err != nil {
-		return err
-	}
+	user := middleware.UserID(c)
 	rows, err := s.db.Query(`SELECT id,mime,width,height,size,sha256,created_at,COALESCE(public_name,'')
- FROM images WHERE user_id=? ORDER BY rowid DESC LIMIT 100`, middleware.UserID(c))
+ FROM images WHERE user_id=? ORDER BY rowid DESC LIMIT 100`, user)
 	if err != nil {
 		return err
 	}

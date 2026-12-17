@@ -20,7 +20,18 @@ import (
 	"github.com/Pepijn98/kyra/database"
 	"github.com/Pepijn98/kyra/models"
 	"github.com/Pepijn98/kyra/utils"
+	"github.com/google/uuid"
 )
+
+func testOwnerID(t *testing.T, s *server) uuid.UUID {
+	t.Helper()
+	var id uuid.UUID
+	check(t, s.db.QueryRow("SELECT id FROM users WHERE is_owner=1").Scan(&id))
+	if id.Version() != 7 {
+		t.Fatal("expected UUIDv7 for CLI owner")
+	}
+	return id
+}
 
 func check(t *testing.T, err error) {
 	t.Helper()
@@ -121,7 +132,7 @@ func TestImageFlow(t *testing.T) {
 	}
 	login("wrong", 401)
 	token := login(password, 200)
-	current.auth.Add(token, models.Session{UserID: 1, Expires: time.Now().Add(-time.Second)})
+	current.auth.Add(token, models.Session{UserID: testOwnerID(t, current), Expires: time.Now().Add(-time.Second)})
 	req("GET", "/api/v2/auth/me", token, "", nil, 401)
 	token = login(password, 200)
 	const path = "/api/v2/images"

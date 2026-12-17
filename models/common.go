@@ -1,9 +1,14 @@
 package models
 
-import "time"
+import (
+	"time"
+
+	"github.com/google/uuid"
+)
 
 type Session struct {
-	UserID  int64
+	UserID  uuid.UUID
+	IsOwner bool
 	Expires time.Time
 }
 
@@ -22,8 +27,9 @@ type Image struct {
 	Preview   string `json:"preview_url"`
 }
 
-func (i *Image) Links(origin, user string) {
+func (i *Image) Links(origin string, userID uuid.UUID) {
 	if i.Name != "" {
+		user := userID.String()
 		i.Original = "/images/" + user + "/" + i.Name
 		i.URL = origin + i.Original
 		i.Thumbnail = "/thumbnails/" + user + "/" + i.ID + ".jpeg"
