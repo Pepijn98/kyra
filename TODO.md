@@ -2,7 +2,7 @@
 
 Kyra is a personal file host. The main workflow is to capture a screenshot in ShareX, upload it to your own server, and paste the resulting link into Discord. Larger files are a secondary use case.
 
-**Private upload milestone complete.** The owner can upload, list and retrieve images after a restart. The next proposed milestone is ShareX device authentication and explicit, revocable sharing. Keep this build local.
+**Local sharing milestone tested with a simulated ShareX client.** Private storage, device uploads, direct links and independent revocation work across restart. Keep this build local. Real ShareX capture and clipboard verification remain open.
 
 ## Completed groundwork
 
@@ -21,17 +21,20 @@ Kyra is a personal file host. The main workflow is to capture a screenshot in Sh
 - [x] Preserve original PNG and JPEG files, compute SHA-256, generate thumbnails and previews, and bound upload size and decoded dimensions.
 - [x] Authenticate uploads, list the latest 100 images and protect originals, thumbnails and previews. Deny anonymous API and legacy static requests.
 - [x] Test malformed uploads and cleanup after a failed database insert. Verify persistence across restart and document local setup in the [README](README.md).
-- [ ] Add a migration path when the schema changes and test upgrades against existing data.
+- [x] Upgrade SQLite v1 to v2 transactionally. Test existing owner and image data, rollback and restart.
 - [ ] Implement owner password changes and session revocation.
-- [ ] Separate browser authentication from revocable device tokens. Protect browser writes against CSRF and keep secrets out of responses and logs.
+- [x] Separate owner sessions from revocable upload-only credentials. Return the device token only in the export and store its digest.
+- [ ] Finalize browser authentication and CSRF protection.
 - [ ] Add pagination, search, filters and selectable sort order.
 - [ ] Test duplicate files, quota limits, interrupted writes and disk errors.
 
 ## 2. ShareX, sharing and file management
 
 - [ ] Publish tested request and response examples for auth, uploads, errors, pagination and storage usage. Decide API versioning and compatibility with existing URLs.
-- [ ] Export a ShareX custom uploader (`.sxcu`). Test capture → authenticated multipart upload → direct URL copied to clipboard. Keep live tokens out of the repo.
-- [ ] Distinguish private uploads from intentionally shared files. Use unpredictable links and support expiry and revocation. Test that revoked links stop serving cached content.
+- [x] Export a ShareX custom uploader (`.sxcu`) and simulate its authenticated multipart upload and direct URL extraction. Ignore credential-bearing exports in Git.
+- [x] Keep uploads private by default. Verify explicit sharing, independent device and link revocation, no-store responses and denied reads across restart.
+- [ ] Verify desktop ShareX import, capture and actual URL copied to the clipboard.
+- [ ] Add optional expiry for links and device tokens. Test downstream caches when a delivery service exists.
 - [ ] Support general files and occasional large uploads with progress, cancellation, safe downloads and storage quotas.
 - [ ] Add duplicate detection, optional image metadata removal and automatic cleanup. Preserve data referenced by other uploads.
 - [ ] Implement trash, undo, restore and permanent deletion. Define retention and what happens to shared links on delete and restore.

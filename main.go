@@ -21,6 +21,9 @@ import (
 //go:embed schema.sql
 var schema string
 
+//go:embed sharing.sql
+var sharingSchema string
+
 type server struct {
 	db         *sql.DB
 	dir, email string
@@ -90,6 +93,9 @@ func initialize(dir, email, password string) error {
 	if _, err = tx.Exec(schema); err != nil {
 		return err
 	}
+	if _, err = tx.Exec(sharingSchema); err != nil {
+		return err
+	}
 	if _, err = tx.Exec("INSERT INTO owner(id,email,hash) VALUES(1,?,?)", email, hash); err != nil {
 		return err
 	}
@@ -106,13 +112,31 @@ func openServer(dir string) (*server, error) {
 	}
 	s := &server{db: db, dir: dir, sessions: make(map[string]time.Time), uploads: make(chan struct{}, 1), logins: make(chan struct{}, 1)}
 	var version int
-	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 1 {
+	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || (version != 1 && version != 2) {
 		db.Close()
-		return nil, fmt.Errorf("cannot load schema version %d (expected 1): %v", version, err)
+		return nil, fmt.Errorf("cannot load schema version %d (expected 1 or 2): %v", version, err)
 	}
 	if err = db.QueryRow("SELECT email,hash FROM owner WHERE id=1").Scan(&s.email, &s.hash); err != nil {
 		db.Close()
 		return nil, err
 	}
+	if version == 1 {
+		if err = upgradeSharing(db); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("upgrade to schema 2: %w", err)
+		}
+	}
 	return s, nil
+}
+
+func upgradeSharing(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(sharingSchema); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

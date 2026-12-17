@@ -36,6 +36,10 @@ func (i *item) links() {
 }
 
 func (s *server) upload(w http.ResponseWriter, r *http.Request) {
+	s.handleUpload(w, r, nil)
+}
+
+func (s *server) handleUpload(w http.ResponseWriter, r *http.Request, deviceKey []byte) {
 	select {
 	case s.uploads <- struct{}{}:
 		defer func() { <-s.uploads }()
@@ -76,15 +80,27 @@ func (s *server) upload(w http.ResponseWriter, r *http.Request) {
 	i.ID = rand.Text()
 	i.Created = time.Now().UTC().Format(time.RFC3339Nano)
 	i.links()
-	if err = s.save(i, files); err != nil {
+	var link *share
+	if r.URL.Path == "/api/v2/images/shared" {
+		link = newShare(r, i.ID)
+	}
+	if err = s.save(i, files, link, deviceKey); err != nil {
+		if errors.Is(err, errRevoked) {
+			fail(w, 401)
+			return
+		}
 		log.Print(err)
 		fail(w, 500)
+		return
+	}
+	if link != nil {
+		respond(w, 201, link)
 		return
 	}
 	respond(w, 201, i)
 }
 
-func (s *server) save(i item, files map[string][]byte) (err error) {
+func (s *server) save(i item, files map[string][]byte, link *share, deviceKey []byte) (err error) {
 	dir := filepath.Join(s.dir, i.ID)
 	if err = os.Mkdir(dir, 0700); err != nil {
 		return err
@@ -102,8 +118,24 @@ func (s *server) save(i item, files map[string][]byte) (err error) {
 			return err
 		}
 	}
-	_, err = s.db.Exec("INSERT INTO images(id,mime,width,height,size,sha256,created_at) VALUES(?,?,?,?,?,?,?)", i.ID, i.MIME, i.Width, i.Height, i.Size, i.SHA256, i.Created)
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("INSERT INTO images(id,mime,width,height,size,sha256,created_at) VALUES(?,?,?,?,?,?,?)", i.ID, i.MIME, i.Width, i.Height, i.Size, i.SHA256, i.Created); err != nil {
+		return err
+	}
+	// Recheck after the upload, under the write lock, in case the device was revoked.
+	if deviceKey != nil && !deviceExists(tx, deviceKey) {
+		return errRevoked
+	}
+	if link != nil {
+		if err = link.insert(tx); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *server) list(w http.ResponseWriter, r *http.Request) {

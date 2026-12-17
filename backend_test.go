@@ -190,7 +190,7 @@ func TestFailedInsertCleansFiles(t *testing.T) {
 	defer s.db.Close()
 	_, err = s.db.Exec("DROP TABLE images")
 	check(t, err)
-	if s.save(item{ID: "test"}, map[string][]byte{"original": {1}, "thumbnail": {2}}) == nil {
+	if s.save(item{ID: "test"}, map[string][]byte{"original": {1}, "thumbnail": {2}}, nil, nil) == nil {
 		t.Fatal("expected failure")
 	}
 	if _, err = os.Stat(filepath.Join(dir, "test")); !os.IsNotExist(err) {

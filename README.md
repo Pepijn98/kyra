@@ -4,9 +4,9 @@ Kyra is a self-hosted file manager for personal screenshots and occasional large
 
 ## Development status
 
-Kyra v2 has a local, single-owner HTTP API built with Go’s `net/http` package and SQLite. Upload PNG or JPEG files, list the newest 100 images, and retrieve private originals, thumbnails and previews across restarts. See the [roadmap](TODO.md) for ShareX integration, public links and deletion.
+Kyra v2 has a local, single-owner HTTP API built with Go’s `net/http` package and SQLite. Upload PNG or JPEG files, list the newest 100 images, retrieve private files and create revocable links. See the [roadmap](TODO.md) for remaining work.
 
-**Keep this build local.** The server binds to 127.0.0.1. All image URLs require a bearer token. Do not serve the data directory as static files.
+**Keep this build local.** The server binds to 127.0.0.1. Ordinary uploads are private. Anyone who can reach the server and has a live `/s/` link can read that original, including any embedded metadata. Loopback URLs only work on this machine. Discord and remote recipients cannot fetch them. Never serve the data directory as static files.
 
 ## Local setup
 
@@ -33,7 +33,7 @@ try {
 .\kyra.exe -data kyra-data -port 8080
 ```
 
-On subsequent runs use only the last command. [Schema v1](schema.sql) creates kyra.sqlite and records SQLite user_version 1 in the owner creation transaction. Startup rejects unknown versions. There is no legacy import. Keep the database and image subdirectories together.
+On subsequent runs use only the last command. Keep the database and image subdirectories together. Before upgrading an existing store, stop Kyra and back up the entire data directory. Start with the same `-data` path and omit `-init`. Startup upgrades [schema v1](schema.sql) to [v2](sharing.sql) in one transaction, adding device and share tables without publishing existing images. Unknown versions are rejected. There is no downgrade or legacy Turso import.
 
 ## Local smoke test
 
@@ -56,6 +56,39 @@ Invoke-RestMethod "$api/auth/logout" -Method Post -Headers $headers
 
 Each pair should return 200 with a valid token and 401 without one. [TestPrivateFlow](backend_test.go) exercises this flow automatically using generated files and a disposable owner.
 
+## ShareX and direct links
+
+Run these examples in the smoke test session **before logout**. Exporting creates a new upload credential every time. The [ShareX custom uploader](https://getsharex.com/docs/custom-uploader) file contains that credential in plain text. Keep it private and outside the checkout. The command only writes a file. Importing it in ShareX can change the selected destination.
+
+```powershell
+$config = Join-Path $HOME ("kyra-" + [guid]::NewGuid() + ".sxcu")
+Invoke-WebRequest "$api/devices/sharex.sxcu" -Method Post -Headers $headers -ContentType application/json -Body '{"name":"Desktop"}' -OutFile $config
+(Invoke-RestMethod "$api/devices" -Headers $headers).devices
+```
+
+The exported destination **shares every image sent to it**. It posts the multipart field `image` to `/api/v2/images/shared` and extracts `{json:url}`. The same device may send a private upload to `POST /api/v2/images`. It cannot browse, read private files, manage devices or share existing images. Use the same port after restart.
+
+To share an existing upload as the owner, keep the returned URL private except for intended recipients. Each call creates an independent link. The list returns management IDs and timestamps. Only creation returns the URL.
+
+```powershell
+$link = Invoke-RestMethod "$api/images/$($upload.id)/shares" -Method Post -Headers $headers
+(Invoke-WebRequest $link.url).StatusCode
+(Invoke-RestMethod "$api/shares" -Headers $headers).shares
+Invoke-RestMethod "$api/shares/$($link.id)" -Method Delete -Headers $headers
+(Invoke-WebRequest $link.url -SkipHttpErrorCheck).StatusCode
+```
+
+Expect 200 then 404. To revoke a device, select its ID from the device list and run the following command.
+
+```powershell
+$deviceID = Read-Host 'Device ID to revoke'
+Invoke-RestMethod "$api/devices/$deviceID" -Method Delete -Headers $headers
+```
+
+Revoking a device stops future uploads. Revoke its links separately. Credentials and links survive restart and have no automatic expiry. SQLite stores only secret digests. Link responses use `Cache-Control: no-store`. Revocation prevents new reads but cannot recall downloaded copies or stop a response already streaming.
+
+Run `go test -count=1 -v -run 'TestShareX|TestUpgradeSharing' .` for the HTTP simulation and migration checks. A separate local smoke test upgraded an 8e43cc0 store and replayed the exported settings across process restarts. Desktop ShareX import, capture, clipboard and Discord delivery remain untested.
+
 ## Image storage and limits
 
 - Send one multipart field named `image`. The server accepts PNG or JPEG up to 16 MiB, 24 million pixels and 16,384 pixels per side.
@@ -67,6 +100,7 @@ Each pair should return 200 with a valid token and 401 without one. [TestPrivate
 
 - [Startup and storage](main.go) and [private routes](routes.go)
 - [Upload and retrieval](images.go) and [image processing](process.go)
+- [Device and link management](sharing.go) and [sharing tests](sharing_test.go)
 - [Legacy Vue source](template/src) remains separate from the server. Svelte 5 is planned.
 
 Development happens on [v2](https://github.com/Pepijn98/kyra/tree/v2). The signed [v1-archive](https://github.com/Pepijn98/kyra/tree/v1-archive) tag preserves the last snapshot of the original [next](https://github.com/Pepijn98/kyra/tree/next) branch.
