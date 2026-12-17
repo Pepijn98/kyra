@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/Pepijn98/kyra/config"
 	"github.com/Pepijn98/kyra/models"
 	"golang.org/x/crypto/bcrypt"
 	_ "modernc.org/sqlite"
@@ -67,10 +69,16 @@ func Initialize(dir, email, password string) error {
 	if _, err = tx.Exec(accountsSchema); err != nil {
 		return err
 	}
+	if err = upgradeInvites(tx, config.DefaultInviteTTL); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 
-func Open(dir string) (*sql.DB, error) {
+func Open(dir string, ttl time.Duration) (*sql.DB, error) {
+	if ttl < time.Second || ttl > 365*24*time.Hour {
+		return nil, errors.New("-invite-ttl must be between 1s and 8760h")
+	}
 	if _, err := os.Stat(filepath.Join(dir, "kyra.sqlite")); err != nil {
 		return nil, fmt.Errorf("open storage (use -init for a new directory): %w", err)
 	}
@@ -78,14 +86,14 @@ func Open(dir string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = migrate(db); err != nil {
+	if err = migrate(db, ttl); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return db, nil
 }
 
-func migrate(db *sql.DB) error {
+func migrate(db *sql.DB, ttl time.Duration) error {
 	tx, err := db.Begin()
 	if err != nil {
 		return err
@@ -95,7 +103,7 @@ func migrate(db *sql.DB) error {
 	if err = tx.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
 		return err
 	}
-	if version < 1 || version > 3 {
+	if version < 1 || version > 4 {
 		return fmt.Errorf("unsupported schema version %d", version)
 	}
 	if version == 1 {
@@ -106,6 +114,11 @@ func migrate(db *sql.DB) error {
 	if version < 3 {
 		if _, err = tx.Exec(accountsSchema); err != nil {
 			return err
+		}
+	}
+	if version < 4 {
+		if err = upgradeInvites(tx, ttl); err != nil {
+			return fmt.Errorf("upgrade invitations: %w", err)
 		}
 	}
 	var owner int

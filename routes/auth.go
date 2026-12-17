@@ -61,15 +61,6 @@ func (s *server) login(c fiber.Ctx) error {
 	return c.JSON(fiber.Map{"token": token})
 }
 
-func (s *server) invite(c fiber.Ctx) error {
-	code := rand.Text()
-	_, err := s.db.Exec("INSERT INTO invites(digest,created_at) VALUES(?,?)", middleware.Digest(code), time.Now().UTC().Format(time.RFC3339Nano))
-	if err != nil {
-		return err
-	}
-	return c.Status(201).JSON(fiber.Map{"invite": code})
-}
-
 func (s *server) register(c fiber.Ctx) error {
 	b, err := readCredentials(c)
 	if err != nil {
@@ -87,13 +78,32 @@ func (s *server) register(c fiber.Ctx) error {
 	default:
 		return fiber.ErrTooManyRequests
 	}
+	// Avoid hashing for unknown codes. The conditional delete below is authoritative.
+	key := middleware.Digest(b.Invite)
+	var valid int
+	if err = s.db.QueryRow("SELECT 1 FROM invites WHERE digest=? AND expires_ns>?", key, s.now().UnixNano()).Scan(&valid); errors.Is(err, sql.ErrNoRows) {
+		return fiber.ErrForbidden
+	} else if err != nil {
+		return err
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(b.Password), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	if err = s.redeemInvite(key, b.Email, hash); err != nil {
+		return err
+	}
+	return c.Status(201).JSON(fiber.Map{"email": b.Email})
+}
+
+func (s *server) redeemInvite(key []byte, email string, hash []byte) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	// Consume the invite only if account creation also succeeds.
-	res, err := tx.Exec("DELETE FROM invites WHERE digest=?", middleware.Digest(b.Invite))
+	res, err := tx.Exec("DELETE FROM invites WHERE digest=? AND expires_ns>?", key, s.now().UnixNano())
 	if err != nil {
 		return err
 	}
@@ -102,11 +112,7 @@ func (s *server) register(c fiber.Ctx) error {
 	} else if n != 1 {
 		return fiber.ErrForbidden
 	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(b.Password), bcrypt.DefaultCost)
-	if err != nil {
-		return err
-	}
-	res, err = tx.Exec("INSERT INTO users(email,hash) VALUES(?,?) ON CONFLICT(email) DO NOTHING", b.Email, hash)
+	res, err = tx.Exec("INSERT INTO users(email,hash) VALUES(?,?) ON CONFLICT(email) DO NOTHING", email, hash)
 	if err != nil {
 		return err
 	}
@@ -115,8 +121,5 @@ func (s *server) register(c fiber.Ctx) error {
 	} else if n != 1 {
 		return fiber.ErrConflict
 	}
-	if err = tx.Commit(); err != nil {
-		return err
-	}
-	return c.Status(201).JSON(fiber.Map{"email": b.Email})
+	return tx.Commit()
 }

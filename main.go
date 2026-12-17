@@ -19,12 +19,12 @@ func main() {
 		log.Print("Owner created")
 		return
 	}
-	db, err := database.Open(cfg.DataDir)
+	db, err := database.Open(cfg.DataDir, cfg.InviteTTL)
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer db.Close()
-	app := routes.CreateApp(db, cfg.DataDir)
+	app := routes.CreateApp(db, cfg)
 	if err := app.Listen(fmt.Sprintf("127.0.0.1:%d", cfg.Port)); err != nil {
 		log.Fatal(err)
 	}

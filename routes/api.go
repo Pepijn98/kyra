@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/Pepijn98/kyra/config"
 	"github.com/Pepijn98/kyra/middleware"
 	"github.com/gofiber/fiber/v3"
 )
@@ -14,19 +15,23 @@ type server struct {
 	dir             string
 	auth            *middleware.Auth
 	uploads, logins chan struct{}
+	inviteTTL       time.Duration
+	now             func() time.Time
 }
 
-func newServer(db *sql.DB, dir string) *server {
+func newServer(db *sql.DB, cfg config.Config) *server {
 	return &server{
-		db:      db,
-		dir:     dir,
-		auth:    middleware.New(db),
-		uploads: make(chan struct{}, 1),
-		logins:  make(chan struct{}, 1),
+		db:        db,
+		dir:       cfg.DataDir,
+		inviteTTL: cfg.InviteTTL,
+		now:       time.Now,
+		auth:      middleware.New(db),
+		uploads:   make(chan struct{}, 1),
+		logins:    make(chan struct{}, 1),
 	}
 }
 
-func CreateApp(db *sql.DB, dir string) *fiber.App { return newServer(db, dir).routes() }
+func CreateApp(db *sql.DB, cfg config.Config) *fiber.App { return newServer(db, cfg).routes() }
 
 func apiError(c fiber.Ctx, err error) error {
 	var e *fiber.Error
@@ -68,6 +73,8 @@ func (s *server) routes() *fiber.App {
 	api.Get("/auth/me", s.me)
 	api.Post("/auth/logout", s.auth.Logout)
 	api.Post("/invites", middleware.Owner, s.invite)
+	api.Get("/invites", middleware.Owner, s.listInvites)
+	api.Delete("/invites/:id", middleware.Owner, s.revokeInvite)
 	api.Get("/images", s.list)
 	api.Get("/images/:id/:kind", s.retrieve)
 	api.Post("/images/:id/shares", s.createShare)

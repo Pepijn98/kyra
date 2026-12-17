@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Pepijn98/kyra/config"
 	"github.com/Pepijn98/kyra/database"
 	"github.com/Pepijn98/kyra/models"
 	"github.com/Pepijn98/kyra/utils"
@@ -208,11 +209,11 @@ type testHost struct {
 func (h *testHost) Client() *http.Client { return http.DefaultClient }
 
 func openServer(dir string) (*server, error) {
-	db, err := database.Open(dir)
+	db, err := database.Open(dir, config.DefaultInviteTTL)
 	if err != nil {
 		return nil, err
 	}
-	return newServer(db, dir), nil
+	return newServer(db, config.Config{DataDir: dir, InviteTTL: config.DefaultInviteTTL}), nil
 }
 
 func serve(t *testing.T, s *server) *testHost {

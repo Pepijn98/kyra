@@ -20,6 +20,8 @@ Kyra is an invite-only file host. Members can upload through ShareX and give any
 - [x] Restore Fiber and the config, database, middleware, models, routes and utils packages.
 - [x] Bootstrap the owner and accept new accounts only through single-use invitations. Test login, logout, session expiry and current user.
 - [x] Upgrade existing stores to schema v3 while preserving uploads, devices and links under the original owner.
+- [x] Upgrade to schema v4 with stable invitation IDs and fixed expiry deadlines. Verify migration rollback, restart and existing account access.
+- [x] Allow only the owner to list and revoke unused invitations. Test one-time disclosure, expiry boundaries, failed signups and concurrent redemption.
 - [x] Verify member isolation and anonymous downloads through revocable links.
 - [x] Preserve original PNG and JPEG files, compute SHA-256, generate thumbnails and previews, and bound upload size and decoded dimensions.
 - [x] Authenticate uploads, list the latest 100 images and protect originals, thumbnails and previews. Deny anonymous API and legacy static requests.
@@ -71,15 +73,15 @@ Kyra is an invite-only file host. Members can upload through ShareX and give any
 
 ## 5. Hosting and operations
 
-- [ ] Package with Docker Compose for an Ubuntu host. Document durable data paths, health checks, resource limits and a portable VPS migration path.
-- [ ] Run as non-root with minimal mounts, no Docker socket and restricted network access. Isolate other home services. Reserve disk space for the host.
-- [ ] Start on the LAN. Verify restart behavior, real ShareX uploads and bandwidth under load before allowing public downloads.
+- [ ] Package for a VPS with Docker Compose. Document durable data paths, health checks, resource limits and restart behavior.
+- [ ] Run as non-root with minimal mounts, no Docker socket and restricted network access. Reserve disk space for the host.
+- [ ] Configure trusted HTTPS base URLs for ShareX uploads and direct image links. Keep loopback defaults for local development.
 - [ ] Back up SQLite and matching files to a separate device. Test restore and rollback before public use.
-- [ ] Evaluate Tailscale for private remote access and Cloudflare Tunnel for public links. Keep management private and expose only a restricted delivery service. Test isolation, expiry and revocation from outside the LAN.
+- [ ] Route HTTPS through Kyra’s access checks. Keep raw storage private. Verify a real ShareX upload, Discord preview, signed-out download and revoked-link response from another network.
 - [ ] Add GitHub Actions for builds and tests. Evaluate automated deployment only after a reliable manual release and rollback.
 
 ## Later ideas and open decisions
 
-- [ ] Add owner controls to expire and revoke unused invitations.
-- [ ] Explore custom aliases, password-protected links, Discord previews, Markdown and BBCode copying, and usage statistics.
-- [ ] Revisit alternate storage or a VPS if disk capacity, bandwidth or isolation becomes a constraint.
+- [ ] Add the owner dashboard for issuing, listing and revoking invitations with visible expiry times.
+- [ ] Explore custom aliases, password-protected links, Markdown and BBCode copying, and usage statistics.
+- [ ] Revisit alternate storage if VPS capacity or bandwidth becomes a constraint.
