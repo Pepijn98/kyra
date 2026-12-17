@@ -1,68 +1,118 @@
 package main
 
 import (
+	"database/sql"
+	_ "embed"
+	"errors"
+	"flag"
 	"fmt"
-	"io"
 	"log"
+	"net/http"
 	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
 
-	"github.com/Pepijn98/kyra/config"
-	"github.com/Pepijn98/kyra/database"
-	"github.com/Pepijn98/kyra/utils"
-	"github.com/joho/godotenv"
+	"golang.org/x/crypto/bcrypt"
+	_ "modernc.org/sqlite"
 )
 
-// Starting template
+//go:embed schema.sql
+var schema string
+
+type server struct {
+	db         *sql.DB
+	dir, email string
+	hash       []byte
+	mu         sync.Mutex
+	sessions   map[string]time.Time
+	uploads    chan struct{}
+	logins     chan struct{}
+}
+
 func main() {
-	os.MkdirAll("./files", os.ModePerm)
-	os.MkdirAll("./images", os.ModePerm)
-	os.MkdirAll("./thumbnails", os.ModePerm)
-
-	if err := godotenv.Load(); err != nil {
-		log.Fatal("Error loading .env file")
+	dir := flag.String("data", "kyra-data", "private storage directory")
+	initOwner := flag.String("init", "", "initialize a new directory with this owner email and exit")
+	port := flag.Int("port", 8080, "loopback port")
+	flag.Parse()
+	if *initOwner != "" {
+		if err := initialize(*dir, *initOwner, os.Getenv("KYRA_OWNER_PASSWORD")); err != nil {
+			log.Fatal(err)
+		}
+		log.Print("Owner created")
+		return
 	}
-
-	port := os.Getenv("PORT")
-	if utils.IsEmptyString(port) {
-		log.Fatal("PORT is not set in .env file")
-	}
-
-	err := database.Connect()
+	s, err := openServer(*dir)
 	if err != nil {
-		log.Fatalf("Error connecting to database: %v", err)
+		log.Fatal(err)
 	}
+	defer s.db.Close()
+	srv := http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", *port), Handler: s.routes(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 60 * time.Second, WriteTimeout: 90 * time.Second, IdleTimeout: 60 * time.Second}
+	log.Printf("Listening on http://%s", srv.Addr)
+	if err := srv.ListenAndServe(); err != nil {
+		log.Fatal(err)
+	}
+}
 
-	db := database.DB
+func database(dir string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", filepath.Join(dir, "kyra.sqlite"))
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	return db, nil
+}
+
+// Never initialize over an existing directory, even if its database is missing.
+func initialize(dir, email, password string) error {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if !strings.Contains(email, "@") || len(password) < 12 || len(password) > 72 {
+		return errors.New("provide an owner email and a 12-72 byte KYRA_OWNER_PASSWORD")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	if err = os.Mkdir(dir, 0700); err != nil {
+		return err
+	}
+	db, err := database(dir)
+	if err != nil {
+		return err
+	}
 	defer db.Close()
-
-	if err := db.Ping(); err != nil {
-		log.Fatalf("Failed to ping: %v", err)
-	}
-
-	logs, err := os.OpenFile("./logs/errors.log", os.O_RDWR|os.O_CREATE|os.O_APPEND, 0665)
+	tx, err := db.Begin()
 	if err != nil {
-		log.Fatalf("Error opening log file: %v", err)
+		return err
 	}
-	defer logs.Close()
-
-	wrt := io.MultiWriter(os.Stdout, logs)
-	log.SetOutput(wrt)
-
-	jwt_secret := os.Getenv("JWT_SECRET")
-	if utils.IsEmptyString(jwt_secret) {
-		log.Fatal("JWT_SECRET is not set in .env file")
+	defer tx.Rollback()
+	if _, err = tx.Exec(schema); err != nil {
+		return err
 	}
-
-	host := os.Getenv("HOST")
-	if utils.IsEmptyString(host) {
-		log.Fatal("JWT_SECRET is not set in .env file")
+	if _, err = tx.Exec("INSERT INTO owner(id,email,hash) VALUES(1,?,?)", email, hash); err != nil {
+		return err
 	}
+	return tx.Commit()
+}
 
-	config.Init(host, jwt_secret)
-
-	// Define the app configuration
-	app := CreateApp()
-	defer app.Shutdown()
-
-	app.Listen(fmt.Sprintf(":%s", port))
+func openServer(dir string) (*server, error) {
+	if _, err := os.Stat(filepath.Join(dir, "kyra.sqlite")); err != nil {
+		return nil, fmt.Errorf("open storage (use -init for a new directory): %w", err)
+	}
+	db, err := database(dir)
+	if err != nil {
+		return nil, err
+	}
+	s := &server{db: db, dir: dir, sessions: make(map[string]time.Time), uploads: make(chan struct{}, 1), logins: make(chan struct{}, 1)}
+	var version int
+	if err = db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 1 {
+		db.Close()
+		return nil, fmt.Errorf("cannot load schema version %d (expected 1): %v", version, err)
+	}
+	if err = db.QueryRow("SELECT email,hash FROM owner WHERE id=1").Scan(&s.email, &s.hash); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
 }

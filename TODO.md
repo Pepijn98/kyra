@@ -2,7 +2,7 @@
 
 Kyra is a personal file host. The main workflow is to capture a screenshot in ShareX, upload it to your own server, and paste the resulting link into Discord. Larger files are a secondary use case.
 
-**Current priority — rebuild the Go backend.** Before starting the full dashboard, prove that the owner can upload a PNG, list it, restart the server, and retrieve the original and thumbnail. Anonymous requests for either private file must fail.
+**Private upload milestone complete.** The owner can upload, list and retrieve images after a restart. The next proposed milestone is ShareX device authentication and explicit, revocable sharing. Keep this build local.
 
 ## Completed groundwork
 
@@ -13,17 +13,19 @@ Kyra is a personal file host. The main workflow is to capture a screenshot in Sh
 - [x] Choose Svelte 5 for the new dashboard. The legacy frontend uses Vue 3.
 - [x] Design the six Midnight desktop screens in Figma — Images, Documents, Profile, Settings, Login and Register.
 
-## 1. Backend and private storage — in progress
+## 1. Backend and private storage
 
-- [ ] Make a clean checkout build and test without a frontend bundle, remote database, real credentials or manual libvips patches.
-- [ ] Replace the PlanetScale, in-memory SQLite and Turso experiments with persistent local SQLite, migrations and configurable disk storage.
-- [ ] Bootstrap a single owner without public registration. Test login, logout, session expiry, current user and password changes.
+- [x] Build and test the Go server independently of frontend assets, remote services, real credentials and native image libraries.
+- [x] Initialize persistent SQLite schema v1 and configurable disk storage. Reject unsupported schema versions.
+- [x] Bootstrap one owner without public registration. Test login, logout, session expiry and current user.
+- [x] Preserve original PNG and JPEG files, compute SHA-256, generate thumbnails and previews, and bound upload size and decoded dimensions.
+- [x] Authenticate uploads, list the latest 100 images and protect originals, thumbnails and previews. Deny anonymous API and legacy static requests.
+- [x] Test malformed uploads and cleanup after a failed database insert. Verify persistence across restart and document local setup in the [README](README.md).
+- [ ] Add a migration path when the schema changes and test upgrades against existing data.
+- [ ] Implement owner password changes and session revocation.
 - [ ] Separate browser authentication from revocable device tokens. Protect browser writes against CSRF and keep secrets out of responses and logs.
-- [ ] Port and regression-test image validation, hashing, thumbnail generation and metadata persistence. Bound upload size and decoded image dimensions.
-- [ ] Implement authenticated upload, paginated listing, search, filters, sorting and retrieval. Check ownership on originals and thumbnails.
-- [ ] Remove direct public access to storage directories. Test anonymous requests against both API paths and legacy static URLs.
-- [ ] Test malformed uploads, duplicate files, quota limits, interrupted writes, disk errors and cleanup after failed database writes.
-- [ ] Run the first milestone end to end using temporary data. Verify persistence after restart, then document setup, migrations and repeatable test commands in the README.
+- [ ] Add pagination, search, filters and selectable sort order.
+- [ ] Test duplicate files, quota limits, interrupted writes and disk errors.
 
 ## 2. ShareX, sharing and file management
 
