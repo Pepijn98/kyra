@@ -1,0 +1,8 @@
+# Tracked lockfiles & generated docs (keep in Git, hide from AI)
+go.sum
+package-lock.json
+pnpm-lock.yaml
+yarn.lock
+*.min.js
+*.min.css
+*.map

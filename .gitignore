@@ -40,3 +40,12 @@ bin/
 /kyra
 *.sxcu
 /previews/
+
+### Frontend / Node / Svelte ###
+node_modules/
+.svelte-kit/
+dist/
+build/
+.vite/
+*.db-wal
+*.db-shm
