@@ -11,7 +11,10 @@ import (
 )
 
 func main() {
-	cfg := config.Parse()
+	cfg, err := config.Parse()
+	if err != nil {
+		log.Fatal(err)
+	}
 	if cfg.OwnerEmail != "" {
 		if err := database.Initialize(cfg.DataDir, cfg.OwnerEmail, os.Getenv("KYRA_OWNER_PASSWORD")); err != nil {
 			log.Fatal(err)

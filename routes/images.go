@@ -26,7 +26,7 @@ func (s *server) upload(c fiber.Ctx) error {
 	i.ID = rand.Text()
 	i.Name = i.ID + "." + strings.TrimPrefix(i.MIME, "image/")
 	i.Created = s.now().UTC().Format(time.RFC3339Nano)
-	i.Links(origin(c), user)
+	i.Links(s.origin(c), user)
 	files := map[string][]byte{i.Original: parts["original"], i.Thumbnail: parts["thumbnail"]}
 	if preview := parts["preview"]; preview != nil {
 		files[i.Preview] = preview
@@ -53,7 +53,7 @@ func (s *server) list(c fiber.Ctx) error {
 		if err := rows.Scan(&i.ID, &i.MIME, &i.Width, &i.Height, &i.Size, &i.SHA256, &i.Created, &i.Name); err != nil {
 			return err
 		}
-		i.Links(origin(c), user)
+		i.Links(s.origin(c), user)
 		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {

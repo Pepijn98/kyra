@@ -23,7 +23,10 @@ import (
 )
 
 // Use the listener address, never an untrusted request Host.
-func origin(c fiber.Ctx) string {
+func (s *server) origin(c fiber.Ctx) string {
+	if s.publicOrigin != "" {
+		return s.publicOrigin
+	}
 	addr := c.RequestCtx().LocalAddr().(*net.TCPAddr)
 	return "http://127.0.0.1:" + strconv.Itoa(addr.Port)
 }
@@ -67,7 +70,7 @@ func (s *server) uploadFile(c fiber.Ctx) error {
 	f := models.File{ID: rand.Text(), Size: len(data), Created: s.now().UTC().Format(time.RFC3339Nano)}
 	f.Name = f.ID + ext
 	path := "/files/" + user.String() + "/" + f.Name
-	f.URL = origin(c) + path
+	f.URL = s.origin(c) + path
 	err = s.save(c, map[string][]byte{path: data}, "INSERT INTO files(id,name,size,created_at,user_id) VALUES(?,?,?,?,?)", f.ID, f.Name, f.Size, f.Created, user)
 	if err != nil {
 		return err
@@ -88,7 +91,7 @@ func (s *server) listFiles(c fiber.Ctx) error {
 		if err := rows.Scan(&f.ID, &f.Name, &f.Size, &f.Created); err != nil {
 			return err
 		}
-		f.URL = origin(c) + "/files/" + user.String() + "/" + f.Name
+		f.URL = s.origin(c) + "/files/" + user.String() + "/" + f.Name
 		files = append(files, f)
 	}
 	if err := rows.Err(); err != nil {
@@ -190,14 +193,14 @@ func sendFile(c fiber.Ctx, dir, name, mime string) error {
 	return c.SendStream(file, int(info.Size()))
 }
 
-func shareX(c fiber.Ctx) error {
+func (s *server) shareX(c fiber.Ctx) error {
 	if c.Locals("uploadKey") == nil {
 		return fiber.ErrForbidden
 	}
 	c.Set("Content-Disposition", `attachment; filename="kyra.sxcu"`)
 	return c.JSON(fiber.Map{
 		"Version": "17.0.0", "Name": "Kyra", "DestinationType": "ImageUploader",
-		"RequestMethod": "POST", "RequestURL": origin(c) + "/api/v2/images",
+		"RequestMethod": "POST", "RequestURL": s.origin(c) + "/api/v2/images",
 		"Headers": fiber.Map{"Authorization": c.Get("Authorization")},
 		"Body":    "MultipartFormData", "FileFormName": "image", "URL": "{json:url}", "ErrorMessage": "{json:error}",
 	})

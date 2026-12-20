@@ -15,13 +15,22 @@ import (
 )
 
 func TestAccountUploads(t *testing.T) {
+	t.Run("loopback", func(t *testing.T) { testAccountUploads(t, "") })
+	t.Run("public origin", func(t *testing.T) { testAccountUploads(t, "https://kyra-staging.example.test") })
+}
+
+func testAccountUploads(t *testing.T, publicOrigin string) {
 	dir := filepath.Join(t.TempDir(), "store")
 	const pass = "test only password"
 	check(t, database.Initialize(dir, "owner@example.test", pass))
 	s, err := openServer(dir)
 	check(t, err)
 	defer s.db.Close()
+	s.publicOrigin = publicOrigin
 	host := serve(t, s)
+	if publicOrigin == "" {
+		publicOrigin = host.URL
+	}
 	defer host.Close()
 	call := inviteRequests(t, host)
 	login := func() map[string]any {
@@ -36,7 +45,7 @@ func TestAccountUploads(t *testing.T) {
 	call("GET", "/images", token, nil, 401)
 	call("POST", "/auth/token", token, nil, 401)
 	cfg := call("GET", "/sharex.sxcu", token, nil, 200)
-	if cfg["RequestURL"] != host.URL+"/api/v2/images" || cfg["Headers"].(map[string]any)["Authorization"] != "Bearer "+token || cfg["URL"] != "{json:url}" {
+	if cfg["RequestURL"] != publicOrigin+"/api/v2/images" || cfg["Headers"].(map[string]any)["Authorization"] != "Bearer "+token || cfg["URL"] != "{json:url}" {
 		t.Fatal("incorrect ShareX export")
 	}
 
@@ -52,6 +61,8 @@ func TestAccountUploads(t *testing.T) {
 		req, err := http.NewRequest("POST", host.URL+"/api/v2/"+field+"s", &buf)
 		check(t, err)
 		req.Host = "untrusted.invalid"
+		req.Header.Set("X-Forwarded-Host", "untrusted.invalid")
+		req.Header.Set("X-Forwarded-Proto", "http")
 		req.Header.Set("Content-Type", writer.FormDataContentType())
 		if key != "" {
 			req.Header.Set("Authorization", "Bearer "+key)
@@ -82,7 +93,7 @@ func TestAccountUploads(t *testing.T) {
 		url, kind, ext string
 		data           []byte
 	}{{img, "images", ".png", png}, {file, "files", ".html", []byte("hello")}} {
-		prefix := host.URL + "/" + tc.kind + "/" + user + "/"
+		prefix := publicOrigin + "/" + tc.kind + "/" + user + "/"
 		if !strings.HasPrefix(tc.url, prefix) || !strings.HasSuffix(tc.url, tc.ext) {
 			t.Fatal("incorrect UUID path", tc.url)
 		}
@@ -96,7 +107,7 @@ func TestAccountUploads(t *testing.T) {
 		if !bytes.Equal(raw, tc.data) {
 			t.Fatal("stored bytes changed")
 		}
-		resp, err := host.Client().Get(tc.url)
+		resp, err := host.Client().Get(host.URL + strings.TrimPrefix(tc.url, publicOrigin))
 		check(t, err)
 		got, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
